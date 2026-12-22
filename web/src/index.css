@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    font-family: 'Nunito', system-ui, -apple-system, sans-serif;
+    background-color: #FFFBF5;
+    color: #2F3A34;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Fredoka', 'Nunito', system-ui, sans-serif;
+  }
+}
+
+@layer components {
+  .duo-card {
+    @apply bg-white rounded-3xl border-2 border-[#EBE2D5] shadow-card;
+  }
+
+  .duo-card-cozy {
+    @apply bg-blush-50 rounded-3xl border-2 border-blush-100;
+    box-shadow: 0 3px 0 0 #F4CFD5;
+  }
+
+  .btn-duo {
+    @apply inline-flex items-center justify-center gap-2 font-bold rounded-2xl px-4 py-2.5 transition-all duration-100 active:translate-y-[3px] active:shadow-none select-none cursor-pointer;
+  }
+
+  .btn-duo-sage {
+    @apply btn-duo bg-sage-500 text-white shadow-duo-sage hover:bg-sage-400;
+  }
+
+  .btn-duo-terra {
+    @apply btn-duo bg-terracotta-500 text-white shadow-duo-terra hover:bg-terracotta-400;
+  }
+
+  .btn-duo-blush {
+    @apply btn-duo bg-blush-500 text-white shadow-duo-blush hover:bg-blush-400;
+  }
+
+  .btn-duo-amber {
+    @apply btn-duo bg-amberwarm-500 text-white shadow-duo-amber hover:bg-amberwarm-400;
+  }
+
+  .btn-duo-soft {
+    @apply btn-duo bg-white text-ink border-2 border-[#E4DACB] hover:bg-oat;
+    box-shadow: 0 3px 0 0 #E4DACB;
+  }
+}
+
+@keyframes floaty {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+.animate-floaty {
+  animation: floaty 3.2s ease-in-out infinite;
+}
+
+@keyframes popIn {
+  0% { transform: scale(0.92); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.animate-pop-in {
+  animation: popIn 0.25s ease-out forwards;
+}
+
+/* Custom warm scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #DFD5C5;
+  border-radius: 999px;
+}

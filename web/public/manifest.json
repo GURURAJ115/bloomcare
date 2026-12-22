@@ -1,0 +1,16 @@
+{
+  "name": "BloomCare — Lean PCOS Companion",
+  "short_name": "BloomCare",
+  "description": "Warm, zero-guilt daily companion for Lean PCOS meals, hydration, gentle strength & care.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFBF5",
+  "theme_color": "#5D9B7C",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

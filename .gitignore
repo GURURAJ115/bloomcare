@@ -1,0 +1,19 @@
+# .NET
+api/bin/
+api/obj/
+api/*.db
+api/*.db-shm
+api/*.db-wal
+api/uploads/
+
+# Node / Vite
+web/node_modules/
+web/dist/
+.env
+.env.local
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vs/
+.vscode/
