@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarHeart, Lock, Plus, Trash2 } from 'lucide-react';
-import { api } from '../../lib/api';
+import { AlertTriangle, CalendarHeart, FileDown, Lock, Plus, Trash2 } from 'lucide-react';
+import { api, TOKEN_KEY } from '../../lib/api';
 import type { BoyfriendCycleIntelligenceDto } from '../../types';
 
 /**
@@ -56,6 +56,27 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
     await api.delete(`/api/admin/cycle/${id}`);
     await load();
     onToast('Cycle record removed.');
+  };
+
+  const downloadDoctorPdf = async (months: number) => {
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || 'http://localhost:5128';
+      const token = localStorage.getItem(TOKEN_KEY);
+      const res = await fetch(`${apiBase}/api/admin/report/doctor-pdf?months=${months}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error('Could not generate PDF');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `BloomCare_Doctor_Summary_${months}mo.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onToast(`Downloaded ${months}-month Gynecologist Summary PDF!`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'PDF download failed');
+    }
   };
 
   if (!data) return <div className="text-center text-muted font-bold py-10">Loading private cycle intel...</div>;
@@ -197,11 +218,16 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
         </form>
 
         <div className="duo-card p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h2 className="font-display font-bold text-ink text-base">Logged Period History</h2>
-            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-oat text-muted">
-              PDF Export in Phase 2
-            </span>
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => downloadDoctorPdf(3)} className="btn-duo-soft text-[11px] py-1.5 px-2.5">
+                <FileDown className="w-3.5 h-3.5" /> 3m PDF
+              </button>
+              <button type="button" onClick={() => downloadDoctorPdf(6)} className="btn-duo-sage text-[11px] py-1.5 px-2.5">
+                <FileDown className="w-3.5 h-3.5" /> 6m Doctor PDF
+              </button>
+            </div>
           </div>
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {data.history.map((rec) => (

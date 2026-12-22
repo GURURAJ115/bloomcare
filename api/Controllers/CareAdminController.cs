@@ -10,7 +10,8 @@ namespace LeanPcos.Api.Controllers;
 
 /// <summary>
 /// Strictly Boyfriend / CareAdmin-only API endpoints.
-/// Hosts Cycle Intelligence, Meds Management, Comfort Notes, Dual Alerts, and AI Key Settings.
+/// Hosts Cycle Intelligence, Doctor PDF export, Meds Management, Comfort Notes,
+/// Dual Alerts, Nightly Dual Digest, and Encrypted Gemini BYOK settings.
 /// </summary>
 [ApiController]
 [Authorize(Roles = AppRoles.CareAdmin)]
@@ -19,7 +20,10 @@ public class CareAdminController(
     AppDbContext db,
     GamificationService gamification,
     ReminderService reminders,
-    CycleIntelligenceService cycleIntel) : ControllerBase
+    CycleIntelligenceService cycleIntel,
+    KeyProtectionService keyProtection,
+    GeminiAnalysisService geminiAnalysis,
+    DoctorReportPdfService doctorPdf) : ControllerBase
 {
     [HttpGet("dashboard")]
     public async Task<ActionResult<CarePulseDashboardDto>> GetDashboard()
@@ -69,11 +73,13 @@ public class CareAdminController(
             .ToListAsync();
 
         var cycleSummary = await cycleIntel.GetIntelligenceAsync(ownerId, today);
-        var aiCfg = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == ownerId) ?? new UserAiConfig();
+        var aiCfg = await geminiAnalysis.GetOrCreateConfigAsync(ownerId);
 
-        var summaryParts = new List<string>();
-        summaryParts.Add(meals.Count == 0 ? "No meals logged yet today." : $"{meals.Count} meal(s) logged (~{protein}g protein, ~{fiber}g fiber).");
-        summaryParts.Add($"Water: {waterMl} ml / {profile.WaterTargetMl} ml.");
+        var summaryParts = new List<string>
+        {
+            meals.Count == 0 ? "No meals logged yet today." : $"{meals.Count} meal(s) logged (~{protein}g protein, ~{fiber}g fiber).",
+            $"Water: {waterMl} ml / {profile.WaterTargetMl} ml."
+        };
         if (meds.Any(m => m.PartnerAlertDue)) summaryParts.Add("A medicine/care item is waiting for a gentle reminder.");
         if (profile.PeriodModeActive) summaryParts.Add("Cozy Period Mode is active — extra warmth today!");
 
@@ -95,11 +101,7 @@ public class CareAdminController(
             string.Join(" ", summaryParts),
             cycleSummary.CurrentPhaseName,
             cycleSummary.CurrentCycleDay,
-            new AiConfigStatusDto(
-                aiCfg.Provider, aiCfg.ModelName, !string.IsNullOrEmpty(aiCfg.EncryptedApiKey),
-                aiCfg.IsEnabled, aiCfg.DailyCallLimit, aiCfg.CallsToday,
-                "Phase 2 activates live encrypted Gemini API key storage, vision meal analysis & nightly dual digest."
-            )
+            BuildAiStatusDto(aiCfg)
         ));
     }
 
@@ -108,8 +110,7 @@ public class CareAdminController(
     public async Task<ActionResult<BoyfriendCycleIntelligenceDto>> GetCycleIntelligence()
     {
         var (_, ownerId, _) = AuthService.GetClaims(User);
-        var dto = await cycleIntel.GetIntelligenceAsync(ownerId, DateOnly.FromDateTime(DateTime.Now));
-        return Ok(dto);
+        return Ok(await cycleIntel.GetIntelligenceAsync(ownerId, DateOnly.FromDateTime(DateTime.Now)));
     }
 
     [HttpPost("cycle")]
@@ -119,11 +120,9 @@ public class CareAdminController(
         if (!DateOnly.TryParse(req.PeriodStartDate, out var startDate))
             return BadRequest(new { message = "Invalid period start date." });
 
-        DateOnly? endDate = null;
-        if (!string.IsNullOrWhiteSpace(req.PeriodEndDate) && DateOnly.TryParse(req.PeriodEndDate, out var parsedEnd))
-            endDate = parsedEnd;
-        else
-            endDate = startDate.AddDays(Math.Clamp(req.EstimatedFlowDays, 2, 12) - 1);
+        DateOnly? endDate = !string.IsNullOrWhiteSpace(req.PeriodEndDate) && DateOnly.TryParse(req.PeriodEndDate, out var parsedEnd)
+            ? parsedEnd
+            : startDate.AddDays(Math.Clamp(req.EstimatedFlowDays, 2, 12) - 1);
 
         db.PartnerCycleRecords.Add(new PartnerCycleRecord
         {
@@ -170,6 +169,16 @@ public class CareAdminController(
         signal.Acknowledged = true;
         await db.SaveChangesAsync();
         return Ok(new { acknowledged = true });
+    }
+
+    // --- 1-Click Gynecologist / Doctor Visit Summary PDF ---
+    [HttpGet("report/doctor-pdf")]
+    public async Task<IActionResult> DownloadDoctorPdf([FromQuery] int months = 6)
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var bytes = await doctorPdf.GenerateDoctorSummaryPdfAsync(ownerId, months);
+        var fileName = $"BloomCare_Doctor_Summary_{months}mo_{DateTime.Now:yyyy-MM-dd}.pdf";
+        return File(bytes, "application/pdf", fileName);
     }
 
     // --- Medicines & Topical Care ---
@@ -276,39 +285,105 @@ public class CareAdminController(
         return NoContent();
     }
 
-    // --- AI Config Placeholder (Phase 2 wires encrypted Gemini key + Vision calls) ---
+    // --- Encrypted Gemini BYOK Settings ---
     [HttpGet("ai-config")]
     public async Task<ActionResult<AiConfigStatusDto>> GetAiConfig()
     {
         var (_, ownerId, _) = AuthService.GetClaims(User);
-        var cfg = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == ownerId) ?? new UserAiConfig();
-        return Ok(new AiConfigStatusDto(
-            cfg.Provider, cfg.ModelName, !string.IsNullOrEmpty(cfg.EncryptedApiKey),
-            cfg.IsEnabled, cfg.DailyCallLimit, cfg.CallsToday,
-            "Ready for Phase 2: encrypted BYOK Gemini key storage, photo analysis, and nightly dual digest."
-        ));
+        var cfg = await geminiAnalysis.GetOrCreateConfigAsync(ownerId);
+        return Ok(BuildAiStatusDto(cfg));
     }
 
     [HttpPut("ai-config")]
-    public async Task<ActionResult<AiConfigStatusDto>> UpdateAiConfigPlaceholder([FromBody] UpdateAiConfigPlaceholderRequest req)
+    public async Task<ActionResult<AiConfigStatusDto>> SaveAiConfig([FromBody] SaveAiKeyRequest req)
     {
         var (_, ownerId, _) = AuthService.GetClaims(User);
-        var cfg = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == ownerId);
-        if (cfg == null)
+        var cfg = await geminiAnalysis.GetOrCreateConfigAsync(ownerId);
+
+        if (!string.IsNullOrWhiteSpace(req.ApiKey))
         {
-            cfg = new UserAiConfig { OwnerUserId = ownerId };
-            db.UserAiConfigs.Add(cfg);
+            cfg.EncryptedApiKey = keyProtection.Protect(req.ApiKey);
+            cfg.KeyPreview = KeyProtectionService.MaskKey(req.ApiKey);
         }
+
         cfg.ModelName = string.IsNullOrWhiteSpace(req.ModelName) ? "gemini-2.5-flash" : req.ModelName.Trim();
         cfg.DailyCallLimit = Math.Clamp(req.DailyCallLimit, 5, 200);
-        cfg.IsEnabled = req.IsEnabled;
+        cfg.IsEnabled = req.IsEnabled && !string.IsNullOrEmpty(cfg.EncryptedApiKey);
         cfg.UpdatedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        return Ok(new AiConfigStatusDto(
-            cfg.Provider, cfg.ModelName, !string.IsNullOrEmpty(cfg.EncryptedApiKey),
+        return Ok(BuildAiStatusDto(cfg));
+    }
+
+    [HttpDelete("ai-config/key")]
+    public async Task<ActionResult<AiConfigStatusDto>> RemoveAiKey()
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var cfg = await geminiAnalysis.GetOrCreateConfigAsync(ownerId);
+        cfg.EncryptedApiKey = null;
+        cfg.KeyPreview = null;
+        cfg.IsEnabled = false;
+        cfg.LastTestStatus = null;
+        cfg.UpdatedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return Ok(BuildAiStatusDto(cfg));
+    }
+
+    [HttpPost("ai-config/test")]
+    public async Task<ActionResult<TestAiKeyResultDto>> TestAiKey([FromBody] TestAiKeyRequest req)
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        return Ok(await geminiAnalysis.TestConnectionAsync(ownerId, req.ApiKey, req.ModelName));
+    }
+
+    // --- End-of-Day Dual Digest ---
+    [HttpGet("digest/latest")]
+    public async Task<ActionResult<List<DailyDigestDto>>> GetRecentDigests()
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var list = await db.DailyDigests
+            .Where(d => d.OwnerUserId == ownerId)
+            .OrderByDescending(d => d.DigestDate)
+            .Take(7)
+            .ToListAsync();
+        return Ok(list.Select(GeminiAnalysisService.ToDto).ToList());
+    }
+
+    [HttpPost("digest/generate")]
+    public async Task<ActionResult<DailyDigestDto>> GenerateTodayDigest()
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var dto = await geminiAnalysis.GenerateDailyDigestAsync(ownerId, DateOnly.FromDateTime(DateTime.Now));
+        return Ok(dto);
+    }
+
+    // --- Notification Event History ---
+    [HttpGet("notifications")]
+    public async Task<ActionResult<List<NotificationEventDto>>> GetNotifications()
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var events = await db.NotificationEvents
+            .Where(n => n.OwnerUserId == ownerId)
+            .OrderByDescending(n => n.CreatedAtUtc)
+            .Take(25)
+            .Select(n => new NotificationEventDto(n.Id, n.RecipientRole, n.Category, n.Title, n.Body, n.CreatedAtUtc))
+            .ToListAsync();
+        return Ok(events);
+    }
+
+    private static AiConfigStatusDto BuildAiStatusDto(UserAiConfig cfg)
+    {
+        bool hasKey = !string.IsNullOrEmpty(cfg.EncryptedApiKey);
+        string note = hasKey && cfg.IsEnabled
+            ? $"Gemini active ({cfg.CallsToday}/{cfg.DailyCallLimit} calls today). Falls back to built-in catalog if quota reached."
+            : hasKey
+            ? "Key saved (encrypted) but paused — toggle ON to activate live photo analysis."
+            : "No key added — using built-in Indian PG Nutrition Catalog (100% free & offline).";
+
+        return new AiConfigStatusDto(
+            cfg.Provider, cfg.ModelName, hasKey, cfg.KeyPreview,
             cfg.IsEnabled, cfg.DailyCallLimit, cfg.CallsToday,
-            "Preferences saved! Live Gemini API key entry lands in Phase 2."
-        ));
+            cfg.LastTestedAtUtc, cfg.LastTestStatus, note
+        );
     }
 }

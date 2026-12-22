@@ -1,6 +1,9 @@
 namespace LeanPcos.Api.Dtos;
 
 public record LoginRequest(string Email, string Password);
+public record RegisterRequest(string DisplayName, string Email, string Password);
+public record GoogleAuthRequest(string IdToken);
+public record AuthConfigDto(bool GoogleEnabled, string? GoogleClientId);
 public record AuthResponse(string Token, UserSummaryDto User);
 public record UserSummaryDto(int Id, string Email, string DisplayName, string Role, int OwnerUserId);
 
@@ -19,8 +22,34 @@ public record TodayDashboardDto(
     List<PendingMedDto> PendingMeds,
     DailyCheckInDto? CheckIn,
     string MascotMood,
-    string MascotMessage
+    string MascotMessage,
+    DailyDigestDto? LatestDigest
 );
+
+public record DailyDigestDto(
+    string DigestDate,
+    string SummaryForHer,
+    string SummaryForPartner,
+    string GeneratedBy,
+    double ProteinG,
+    double FiberG,
+    int WaterMl,
+    int Steps,
+    int MedsCompleted,
+    int MedsTotal,
+    DateTime GeneratedAtUtc
+);
+
+public record NotificationEventDto(
+    int Id,
+    string RecipientRole,
+    string Category,
+    string Title,
+    string Body,
+    DateTime CreatedAtUtc
+);
+
+public record SavePushSubscriptionRequest(string Endpoint, string P256dh, string Auth);
 
 public record ProfileSummaryDto(
     int Age,
@@ -262,10 +291,15 @@ public record AiConfigStatusDto(
     string Provider,
     string ModelName,
     bool HasKeyConfigured,
+    string? KeyPreview,
     bool IsEnabled,
     int DailyCallLimit,
     int CallsToday,
+    DateTime? LastTestedAtUtc,
+    string? LastTestStatus,
     string StatusNote
 );
 
-public record UpdateAiConfigPlaceholderRequest(string ModelName, bool IsEnabled, int DailyCallLimit);
+public record SaveAiKeyRequest(string? ApiKey, string ModelName, bool IsEnabled, int DailyCallLimit);
+public record TestAiKeyRequest(string? ApiKey, string? ModelName);
+public record TestAiKeyResultDto(bool Success, string Message, long LatencyMs);

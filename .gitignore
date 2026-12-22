@@ -5,6 +5,7 @@ api/*.db
 api/*.db-shm
 api/*.db-wal
 api/uploads/
+api/dataprotection-keys/
 
 # Node / Vite
 web/node_modules/

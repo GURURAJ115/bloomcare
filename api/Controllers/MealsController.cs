@@ -14,7 +14,7 @@ namespace LeanPcos.Api.Controllers;
 public class MealsController(
     AppDbContext db,
     IPhotoStorageService photoStorage,
-    NutritionEstimatorService nutrition,
+    GeminiAnalysisService geminiAnalysis,
     GamificationService gamification) : ControllerBase
 {
     [HttpGet("catalog")]
@@ -65,8 +65,16 @@ public class MealsController(
         }
 
         string? photoUrl = null;
+        byte[]? photoBytes = null;
+        string? photoMime = null;
         if (photo != null && photo.Length > 0)
         {
+            await using (var ms = new MemoryStream())
+            {
+                await photo.CopyToAsync(ms);
+                photoBytes = ms.ToArray();
+            }
+            photoMime = string.IsNullOrWhiteSpace(photo.ContentType) ? "image/jpeg" : photo.ContentType;
             photoUrl = await photoStorage.SaveMealPhotoAsync(photo, ownerId);
         }
 
@@ -74,20 +82,25 @@ public class MealsController(
             .Where(h => h.OwnerUserId == ownerId && h.LogDate == date)
             .SumAsync(h => h.AmountMl);
 
-        var est = await nutrition.EstimateMealAsync(
+        var slot = string.IsNullOrWhiteSpace(intervalTag) ? "afternoon" : intervalTag.ToLowerInvariant();
+        var est = await geminiAnalysis.AnalyzeMealAsync(
+            ownerId,
+            date,
+            slot,
             description ?? string.Empty,
             selectedFoods,
             saladProteinFirst,
             fissureFriendlyFiber,
-            string.IsNullOrWhiteSpace(intervalTag) ? "afternoon" : intervalTag.ToLowerInvariant(),
-            todayWater
+            todayWater,
+            photoBytes,
+            photoMime
         );
 
         var meal = new MealLog
         {
             OwnerUserId = ownerId,
             LogDate = date,
-            IntervalTag = string.IsNullOrWhiteSpace(intervalTag) ? "afternoon" : intervalTag.ToLowerInvariant(),
+            IntervalTag = slot,
             Description = description?.Trim() ?? string.Empty,
             SelectedFoodNames = string.Join(", ", selectedFoods),
             PhotoUrl = photoUrl,
@@ -112,9 +125,10 @@ public class MealsController(
         if (saladProteinFirst) baseXp += 5;
         var xpAwarded = await gamification.AwardXpAsync(ownerId, date, $"meal_{meal.Id}", "Logged nourishing meal", baseXp, uniquePerDay: false);
 
+        var badge = est.AnalysisSource == "gemini" ? " (Gemini ✨)" : "";
         var toast = photoUrl != null
-            ? $"Meal photo saved! +{xpAwarded} Bloom XP 📸"
-            : $"Yum, logged! +{xpAwarded} Bloom XP ✨";
+            ? $"Meal photo saved{badge}! +{xpAwarded} Bloom XP 📸"
+            : $"Yum, logged{badge}! +{xpAwarded} Bloom XP ✨";
 
         return Ok(new CreateMealResultDto(ToDto(meal), xpAwarded, toast));
     }

@@ -2,6 +2,7 @@ using System.Text;
 using LeanPcos.Api.Data;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
@@ -20,6 +21,13 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     else
         options.UseSqlite(connStr);
 });
+
+// Persistent Data Protection keys for encrypting BYOK Gemini API keys at rest
+var keysDir = Path.Combine(builder.Environment.ContentRootPath, "dataprotection-keys");
+Directory.CreateDirectory(keysDir);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(keysDir))
+    .SetApplicationName("BloomCare.LeanPcos");
 
 // JWT Auth
 var jwtKey = builder.Configuration["Jwt:Key"] ?? "LeanPcosSuperSecretLocalDevKey_ChangeInProd_2026!#";
@@ -42,11 +50,16 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+builder.Services.AddHttpClient("gemini", client => client.Timeout = TimeSpan.FromSeconds(30));
 
 // Domain Services
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<UserProvisioningService>();
+builder.Services.AddScoped<KeyProtectionService>();
 builder.Services.AddScoped<IPhotoStorageService, LocalPhotoStorageService>();
 builder.Services.AddScoped<NutritionEstimatorService>();
+builder.Services.AddScoped<GeminiAnalysisService>();
+builder.Services.AddScoped<DoctorReportPdfService>();
 builder.Services.AddScoped<GamificationService>();
 builder.Services.AddScoped<CycleIntelligenceService>();
 builder.Services.AddScoped<ReminderService>();
@@ -70,14 +83,12 @@ builder.Services.AddSwaggerGen();
 
 var app = builder.Build();
 
-// Seed local DB cleanly on startup
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await SeedData.InitializeAsync(db);
 }
 
-// Serve uploaded meal photos from /uploads
 var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
 Directory.CreateDirectory(uploadsPath);
 app.UseStaticFiles(new StaticFileOptions
@@ -96,7 +107,7 @@ app.UseCors("AppCors");
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "BloomCare Lean PCOS API", time = DateTime.UtcNow }));
+app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "BloomCare Lean PCOS API", phase = 2, time = DateTime.UtcNow }));
 app.MapControllers();
 
 app.Run();

@@ -143,6 +143,21 @@ export function HomePage({
         </div>
       )}
 
+      {/* Gentle Evening Recap (only her warm summary — never partner text) */}
+      {data.latestDigest && (
+        <div className="rounded-3xl border-2 border-sage-200 bg-sage-50 px-4 py-3.5 shadow-sm">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-sage-700">
+              ✨ Evening Recap ({data.latestDigest.digestDate})
+            </span>
+            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white text-sage-700">
+              {data.latestDigest.generatedBy === 'gemini' ? 'Gemini ✨' : 'Bloom Summary'}
+            </span>
+          </div>
+          <p className="text-sm font-bold text-ink leading-relaxed">{data.latestDigest.summaryForHer}</p>
+        </div>
+      )}
+
       {/* Pending Medicine / Topical Care Cards */}
       {activeMeds.length > 0 && (
         <div className="space-y-2.5">

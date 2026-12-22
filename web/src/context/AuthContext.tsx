@@ -6,6 +6,8 @@ interface AuthContextValue {
   user: UserSummary | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserSummary>;
+  register: (displayName: string, email: string, password: string) => Promise<UserSummary>;
+  loginWithGoogle: (idToken: string) => Promise<UserSummary>;
   logout: () => void;
 }
 
@@ -31,12 +33,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (email: string, password: string) => {
-    const res = await api.post<AuthResponse>('/api/auth/login', { email, password });
+  const persistAuth = (res: AuthResponse) => {
     localStorage.setItem(TOKEN_KEY, res.token);
     setUser(res.user);
     return res.user;
   };
+
+  const login = async (email: string, password: string) =>
+    persistAuth(await api.post<AuthResponse>('/api/auth/login', { email, password }));
+
+  const register = async (displayName: string, email: string, password: string) =>
+    persistAuth(await api.post<AuthResponse>('/api/auth/register', { displayName, email, password }));
+
+  const loginWithGoogle = async (idToken: string) =>
+    persistAuth(await api.post<AuthResponse>('/api/auth/google', { idToken }));
 
   const logout = () => {
     localStorage.removeItem(TOKEN_KEY);
@@ -44,7 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -165,6 +165,7 @@ export interface TodayDashboardDto {
   checkIn?: DailyCheckInDto | null;
   mascotMood: string;
   mascotMessage: string;
+  latestDigest?: DailyDigestDto | null;
 }
 
 export interface FoodCatalogItem {
@@ -232,13 +233,50 @@ export interface PeriodSignalAlertDto {
   createdAtUtc: string;
 }
 
+export interface AuthConfigDto {
+  googleEnabled: boolean;
+  googleClientId?: string | null;
+}
+
+export interface DailyDigestDto {
+  digestDate: string;
+  summaryForHer: string;
+  summaryForPartner: string;
+  generatedBy: 'gemini' | 'rule_engine' | string;
+  proteinG: number;
+  fiberG: number;
+  waterMl: number;
+  steps: number;
+  medsCompleted: number;
+  medsTotal: number;
+  generatedAtUtc: string;
+}
+
+export interface NotificationEventDto {
+  id: number;
+  recipientRole: string;
+  category: string;
+  title: string;
+  body: string;
+  createdAtUtc: string;
+}
+
+export interface TestAiKeyResultDto {
+  success: boolean;
+  message: string;
+  latencyMs: number;
+}
+
 export interface AiConfigStatusDto {
   provider: string;
   modelName: string;
   hasKeyConfigured: boolean;
+  keyPreview?: string | null;
   isEnabled: boolean;
   dailyCallLimit: number;
   callsToday: number;
+  lastTestedAtUtc?: string | null;
+  lastTestStatus?: string | null;
   statusNote: string;
 }
 

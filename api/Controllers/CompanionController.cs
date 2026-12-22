@@ -146,6 +146,26 @@ public class CompanionController(
 
         var (mascotMood, mascotMessage) = PickMascotState(profile.PeriodModeActive, waterMl, profile.WaterTargetMl, routineDtos.Count(r => r.Completed), pendingMeds.Any(m => m.NeedsGentleAttention));
 
+        var latestDigestEntity = await db.DailyDigests
+            .Where(d => d.OwnerUserId == ownerId)
+            .OrderByDescending(d => d.DigestDate)
+            .FirstOrDefaultAsync();
+        DailyDigestDto? latestDigestDto = latestDigestEntity == null
+            ? null
+            : new DailyDigestDto(
+                latestDigestEntity.DigestDate.ToString("yyyy-MM-dd"),
+                latestDigestEntity.SummaryForHer,
+                "", // Never leak partner summary text into User-role response
+                latestDigestEntity.GeneratedBy,
+                latestDigestEntity.ProteinG,
+                latestDigestEntity.FiberG,
+                latestDigestEntity.WaterMl,
+                latestDigestEntity.Steps,
+                latestDigestEntity.MedsCompleted,
+                latestDigestEntity.MedsTotal,
+                latestDigestEntity.GeneratedAtUtc
+            );
+
         return Ok(new TodayDashboardDto(
             today.ToString("yyyy-MM-dd"),
             user?.DisplayName ?? "Bloom",
@@ -165,7 +185,8 @@ public class CompanionController(
             pendingMeds,
             checkInDto,
             mascotMood,
-            mascotMessage
+            mascotMessage,
+            latestDigestDto
         ));
     }
 

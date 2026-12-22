@@ -20,6 +20,10 @@ public class AppUser
     public string Role { get; set; } = AppRoles.User;
     /// <summary>For CareAdmin users, points to the primary user they care for.</summary>
     public int? LinkedOwnerUserId { get; set; }
+    [MaxLength(30)]
+    public string AuthProvider { get; set; } = "local"; // local | google
+    [MaxLength(120)]
+    public string? GoogleSubjectId { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public UserProfile? Profile { get; set; }
@@ -359,9 +363,64 @@ public class UserAiConfig
     [MaxLength(80)]
     public string ModelName { get; set; } = "gemini-2.5-flash";
     public string? EncryptedApiKey { get; set; }
+    [MaxLength(32)]
+    public string? KeyPreview { get; set; } // e.g. AIza...7f3Q (never exposes full key)
     public bool IsEnabled { get; set; }
     public int DailyCallLimit { get; set; } = 25;
     public int CallsToday { get; set; }
+    public DateOnly? CallsCountDate { get; set; }
     public DateTime? LastTestedAtUtc { get; set; }
+    [MaxLength(200)]
+    public string? LastTestStatus { get; set; }
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class DailyDigest
+{
+    public int Id { get; set; }
+    public int OwnerUserId { get; set; }
+    public DateOnly DigestDate { get; set; }
+    [MaxLength(800)]
+    public string SummaryForHer { get; set; } = string.Empty;
+    [MaxLength(800)]
+    public string SummaryForPartner { get; set; } = string.Empty;
+    [MaxLength(30)]
+    public string GeneratedBy { get; set; } = "rule_engine"; // gemini | rule_engine
+    public double ProteinG { get; set; }
+    public double FiberG { get; set; }
+    public int WaterMl { get; set; }
+    public int Steps { get; set; }
+    public int MedsCompleted { get; set; }
+    public int MedsTotal { get; set; }
+    public DateTime GeneratedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class NotificationEvent
+{
+    public int Id { get; set; }
+    public int OwnerUserId { get; set; }
+    [MaxLength(20)]
+    public string RecipientRole { get; set; } = "CareAdmin"; // User | CareAdmin
+    [MaxLength(40)]
+    public string Category { get; set; } = "medicine"; // medicine | water | meal | digest | period_signal
+    [MaxLength(120)]
+    public string DedupeKey { get; set; } = string.Empty;
+    [MaxLength(160)]
+    public string Title { get; set; } = string.Empty;
+    [MaxLength(400)]
+    public string Body { get; set; } = string.Empty;
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class PushSubscriptionRecord
+{
+    public int Id { get; set; }
+    public int UserId { get; set; }
+    [MaxLength(500)]
+    public string Endpoint { get; set; } = string.Empty;
+    [MaxLength(300)]
+    public string P256dh { get; set; } = string.Empty;
+    [MaxLength(200)]
+    public string Auth { get; set; } = string.Empty;
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

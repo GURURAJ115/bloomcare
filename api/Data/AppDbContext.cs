@@ -26,6 +26,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<GamificationState> GamificationStates => Set<GamificationState>();
     public DbSet<XpEvent> XpEvents => Set<XpEvent>();
     public DbSet<UserAiConfig> UserAiConfigs => Set<UserAiConfig>();
+    public DbSet<DailyDigest> DailyDigests => Set<DailyDigest>();
+    public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
+    public DbSet<PushSubscriptionRecord> PushSubscriptions => Set<PushSubscriptionRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -59,6 +62,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<UserAiConfig>()
             .HasIndex(a => a.OwnerUserId)
+            .IsUnique();
+
+        modelBuilder.Entity<DailyDigest>()
+            .HasIndex(d => new { d.OwnerUserId, d.DigestDate })
+            .IsUnique();
+
+        modelBuilder.Entity<NotificationEvent>()
+            .HasIndex(n => new { n.OwnerUserId, n.DedupeKey })
             .IsUnique();
 
         modelBuilder.Entity<MedicationLog>()
