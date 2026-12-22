@@ -13,8 +13,17 @@
       rel="stylesheet"
     />
     <title>BloomCare — Gentle Lean PCOS Companion</title>
+    <script>
+      (function () {
+        var saved = localStorage.getItem('bloomcare_theme');
+        // Dark mode is ALWAYS on by default unless the user explicitly chose light
+        if (saved !== 'light') {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
   </head>
-  <body class="bg-cream text-ink antialiased">
+  <body class="bg-cream text-ink antialiased dark:bg-[#101714] dark:text-[#EAF3EE]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

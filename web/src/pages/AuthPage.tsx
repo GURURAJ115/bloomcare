@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { MailCheck, ShieldCheck, Sparkles } from 'lucide-react';
+import { MailCheck, Moon, ShieldCheck, Sparkles, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
 import { Mascot } from '../components/Mascot';
 import type { AuthConfigDto } from '../types';
@@ -22,6 +23,7 @@ const IS_DEV = import.meta.env.DEV;
 
 export function AuthPage() {
   const { login, register, verifyEmail, resendCode, loginWithGoogle } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
   const [mode, setMode] = useState<'signin' | 'signup' | 'verify'>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState(IS_DEV ? 'her@bloomcare.local' : '');
@@ -136,7 +138,16 @@ export function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen bg-cream flex items-center justify-center p-4">
+    <div className="min-h-screen bg-cream flex items-center justify-center p-4 relative">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        className="btn-duo-soft text-xs py-2 px-3 absolute top-4 right-4"
+      >
+        {isDark ? <Sun className="w-4 h-4 text-sage-400" /> : <Moon className="w-4 h-4 text-sage-600" />}
+        {isDark ? 'Light' : 'Dark'}
+      </button>
       <div className="w-full max-w-md space-y-5">
         <div className="text-center flex flex-col items-center">
           <Mascot mood="happy" size={102} />

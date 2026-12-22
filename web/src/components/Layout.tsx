@@ -6,14 +6,17 @@ import {
   HeartHandshake,
   Home,
   LogOut,
+  Moon,
   Pill,
   ShieldCheck,
   SmilePlus,
   Sparkles,
+  Sun,
   Upload,
   Utensils,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { Avatar } from './Avatar';
 
 export type UserTab = 'today' | 'meals' | 'move' | 'checkin';
@@ -37,6 +40,7 @@ export function UserShell({
   children: React.ReactNode;
 }) {
   const { user, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
 
   const navItems: { id: UserTab; label: string; icon: React.ReactNode }[] = [
     { id: 'today', label: 'Today', icon: <Home className="w-5 h-5" /> },
@@ -74,6 +78,13 @@ export function UserShell({
               <Sparkles className="w-3 h-3" />
               <span>L{level}</span>
             </div>
+            <button
+              onClick={toggleTheme}
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-1.5 rounded-xl text-sage-600 dark:text-sage-400 hover:bg-oat transition-colors"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
             <button onClick={logout} title="Sign out" className="p-1.5 rounded-xl text-muted hover:bg-oat transition-colors">
               <LogOut className="w-4 h-4" />
             </button>
@@ -124,6 +135,7 @@ export function AdminShell({
   children: React.ReactNode;
 }) {
   const { user, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
 
   const navItems: { id: AdminTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'pulse', label: 'Pulse', icon: <HeartHandshake className="w-4 h-4" />, badge: alertCount },
@@ -153,6 +165,13 @@ export function AdminShell({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={toggleTheme}
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="p-2 rounded-xl text-sage-600 dark:text-sage-400 hover:bg-oat transition-colors"
+            >
+              {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
             <button onClick={onOpenProfile} className="flex items-center gap-1.5 hover:bg-oat p-1 pr-2 rounded-full transition-colors" title="Profile & Invite Code">
               <Avatar name={user?.displayName} url={user?.avatarUrl} size={32} tone="terra" />
             </button>

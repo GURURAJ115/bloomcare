@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { api } from './lib/api';
 import { AdminShell, type AdminTab, UserShell, type UserTab } from './components/Layout';
@@ -27,10 +27,13 @@ function UserApp({
 }) {
   const [tab, setTab] = useState<UserTab>('today');
   const [data, setData] = useState<TodayDashboardDto | null>(null);
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     const res = await api.get<TodayDashboardDto>('/api/companion/today');
-    setData(res);
+    // Drop any out-of-order stale response from an earlier request
+    if (seq === loadSeqRef.current) setData(res);
   }, []);
 
   useEffect(() => {
@@ -73,10 +76,12 @@ function AdminApp({
 }) {
   const [tab, setTab] = useState<AdminTab>('pulse');
   const [data, setData] = useState<CarePulseDashboardDto | null>(null);
+  const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     const res = await api.get<CarePulseDashboardDto>('/api/admin/dashboard');
-    setData(res);
+    if (seq === loadSeqRef.current) setData(res);
   }, []);
 
   useEffect(() => {

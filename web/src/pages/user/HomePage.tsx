@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Apple,
   Check,
@@ -46,47 +46,86 @@ export function HomePage({
   onToast: (msg: string) => void;
   onGoMeals: () => void;
 }) {
-  // Optimistic local copy so taps feel instant (0 ms) even over Render Free Tier latency
+  // Rock-solid optimistic UI: never lets stale server responses revert rapid taps!
   const [view, setView] = useState<TodayDashboardDto>(data);
+  const pendingWritesRef = useRef(0);
+  const syncTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
-    setView(data);
+    // Only accept incoming server snapshot when NO write is currently in flight
+    if (pendingWritesRef.current === 0) {
+      setView(data);
+    }
   }, [data]);
+
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, []);
+
+  const scheduleServerSync = () => {
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(async () => {
+      if (pendingWritesRef.current === 0) {
+        await onRefresh();
+      }
+    }, 900);
+  };
 
   const { gamification: g, waterFiber: wf, nutrition: n } = view;
   const doneCount = view.routineSlots.filter((r) => r.completed).length;
 
   const toggleSlot = async (slotId: number) => {
-    const prev = view;
-    const target = view.routineSlots.find((s) => s.id === slotId);
-    const nextDone = target ? !target.completed : true;
-    setView({
-      ...view,
-      routineSlots: view.routineSlots.map((s) =>
-        s.id === slotId ? { ...s, completed: nextDone } : s
-      ),
+    let nextDone = true;
+    setView((prev) => {
+      const target = prev.routineSlots.find((s) => s.id === slotId);
+      nextDone = target ? !target.completed : true;
+      return {
+        ...prev,
+        routineSlots: prev.routineSlots.map((s) =>
+          s.id === slotId ? { ...s, completed: nextDone } : s
+        ),
+      };
     });
     if (nextDone) burstConfetti();
 
+    pendingWritesRef.current += 1;
     try {
       const res = await api.post<{ completed: boolean; xpAwarded: number; message: string }>(
         `/api/companion/routine/${slotId}/toggle`
       );
+      // Confirm exact server boolean for ONLY this slot (never wipes other taps)
+      setView((prev) => ({
+        ...prev,
+        routineSlots: prev.routineSlots.map((s) =>
+          s.id === slotId ? { ...s, completed: res.completed } : s
+        ),
+      }));
       onToast(res.message);
-      await onRefresh();
     } catch {
-      setView(prev);
+      // Roll back ONLY this slot if the request genuinely failed
+      setView((prev) => ({
+        ...prev,
+        routineSlots: prev.routineSlots.map((s) =>
+          s.id === slotId ? { ...s, completed: !nextDone } : s
+        ),
+      }));
       onToast('Sync failed — please try again.');
+    } finally {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      scheduleServerSync();
     }
   };
 
   const addWater = async (amountMl: number) => {
-    const prev = view;
-    setView({
-      ...view,
-      waterFiber: { ...view.waterFiber, totalWaterMl: view.waterFiber.totalWaterMl + amountMl },
-    });
+    setView((prev) => ({
+      ...prev,
+      waterFiber: { ...prev.waterFiber, totalWaterMl: prev.waterFiber.totalWaterMl + amountMl },
+    }));
     onToast(`+${amountMl} ml logged!`);
 
+    pendingWritesRef.current += 1;
     try {
       const res = await api.post<{ totalWaterMl: number; xpAwarded: number; message: string }>(
         '/api/activity/water',
@@ -96,66 +135,98 @@ export function HomePage({
         burstConfetti();
         onToast(`${res.message} · +${res.xpAwarded} XP`);
       }
-      await onRefresh();
     } catch {
-      setView(prev);
+      setView((prev) => ({
+        ...prev,
+        waterFiber: {
+          ...prev.waterFiber,
+          totalWaterMl: Math.max(0, prev.waterFiber.totalWaterMl - amountMl),
+        },
+      }));
       onToast('Could not save water — check connection.');
+    } finally {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      scheduleServerSync();
     }
   };
 
   const toggleFiber = async (field: 'hadPapaya' | 'hadGuava' | 'hadSalad' | 'hadFlaxseed' | 'hadSeeds') => {
-    const prev = view;
-    const payload = {
+    let payloadSnapshot = {
       hadPapaya: wf.hadPapaya,
       hadGuava: wf.hadGuava,
       hadSalad: wf.hadSalad,
       hadFlaxseed: wf.hadFlaxseed,
       hadSeeds: wf.hadSeeds,
       avoidedDryTriggers: wf.avoidedDryTriggers,
-      [field]: !wf[field],
     };
-    const nextCount =
-      (payload.hadPapaya ? 1 : 0) +
-      (payload.hadGuava ? 1 : 0) +
-      (payload.hadSalad ? 1 : 0) +
-      (payload.hadFlaxseed ? 1 : 0) +
-      (payload.hadSeeds ? 1 : 0);
-    setView({ ...view, waterFiber: { ...wf, ...payload, fiberChecksDone: nextCount } });
 
+    setView((prev) => {
+      const cur = prev.waterFiber;
+      const next = {
+        hadPapaya: cur.hadPapaya,
+        hadGuava: cur.hadGuava,
+        hadSalad: cur.hadSalad,
+        hadFlaxseed: cur.hadFlaxseed,
+        hadSeeds: cur.hadSeeds,
+        avoidedDryTriggers: cur.avoidedDryTriggers,
+        [field]: !cur[field],
+      };
+      payloadSnapshot = next;
+      const nextCount =
+        (next.hadPapaya ? 1 : 0) +
+        (next.hadGuava ? 1 : 0) +
+        (next.hadSalad ? 1 : 0) +
+        (next.hadFlaxseed ? 1 : 0) +
+        (next.hadSeeds ? 1 : 0);
+      return { ...prev, waterFiber: { ...cur, ...next, fiberChecksDone: nextCount } };
+    });
+
+    pendingWritesRef.current += 1;
     try {
-      const res = await api.put<{ xpAwarded: number }>('/api/activity/fiber', payload);
+      const res = await api.put<{ xpAwarded: number }>('/api/activity/fiber', payloadSnapshot);
       if (res.xpAwarded > 0) {
         burstConfetti();
         onToast(`Tummy comfort fiber logged! +${res.xpAwarded} XP`);
       }
-      await onRefresh();
     } catch {
-      setView(prev);
       onToast('Could not update fiber check.');
+    } finally {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      scheduleServerSync();
     }
   };
 
   const actMed = async (medId: number, action: 'complete' | 'snooze') => {
-    const prev = view;
     if (action === 'complete') {
-      setView({
-        ...view,
-        pendingMeds: view.pendingMeds.map((m) =>
+      setView((prev) => ({
+        ...prev,
+        pendingMeds: prev.pendingMeds.map((m) =>
           m.id === medId ? { ...m, completedToday: true } : m
         ),
-      });
+      }));
       burstConfetti();
     }
+
+    pendingWritesRef.current += 1;
     try {
       const res = await api.post<{ message: string; xpAwarded: number }>(
         `/api/companion/medications/${medId}/action`,
         { action }
       );
       onToast(res.message);
-      await onRefresh();
     } catch {
-      setView(prev);
+      if (action === 'complete') {
+        setView((prev) => ({
+          ...prev,
+          pendingMeds: prev.pendingMeds.map((m) =>
+            m.id === medId ? { ...m, completedToday: false } : m
+          ),
+        }));
+      }
       onToast('Could not update reminder.');
+    } finally {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      scheduleServerSync();
     }
   };
 
