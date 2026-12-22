@@ -11,6 +11,7 @@ export interface UserSummary {
   partnerInviteCode?: string | null;
   linkedPartnerName?: string | null;
   linkedPartnerAvatarUrl?: string | null;
+  linkedPartnerEmail?: string | null;
 }
 
 export interface ExtractedMedDraftDto {

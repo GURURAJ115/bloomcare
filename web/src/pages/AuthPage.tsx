@@ -11,7 +11,7 @@ declare global {
     google?: {
       accounts: {
         id: {
-          initialize: (opts: { client_id: string; callback: (res: { credential: string }) => void }) => void;
+          initialize: (opts: { client_id: string; ux_mode?: string; callback: (res: { credential: string }) => void }) => void;
           renderButton: (el: HTMLElement, opts: Record<string, unknown>) => void;
         };
       };
@@ -35,23 +35,26 @@ export function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [authCfg, setAuthCfg] = useState<AuthConfigDto | null>(null);
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
+  const googleLoginCbRef = useRef(loginWithGoogle);
+  googleLoginCbRef.current = loginWithGoogle;
 
   useEffect(() => {
     api.get<AuthConfigDto>('/api/auth/config').then(setAuthCfg).catch(() => null);
   }, []);
 
   useEffect(() => {
-    if (!authCfg?.googleEnabled || !authCfg.googleClientId || !googleBtnRef.current) return;
+    if (mode === 'verify' || !authCfg?.googleEnabled || !authCfg.googleClientId || !googleBtnRef.current) return;
 
     const initGsi = () => {
       if (!window.google || !googleBtnRef.current) return;
       window.google.accounts.id.initialize({
         client_id: authCfg.googleClientId!,
+        ux_mode: 'popup',
         callback: async (response) => {
           setError('');
           setBusy(true);
           try {
-            await loginWithGoogle(response.credential);
+            await googleLoginCbRef.current(response.credential);
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Google sign-in failed');
           } finally {
@@ -74,13 +77,19 @@ export function AuthPage() {
       return;
     }
 
+    const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (existing) {
+      existing.addEventListener('load', initGsi, { once: true });
+      return;
+    }
+
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
     script.defer = true;
     script.onload = initGsi;
     document.body.appendChild(script);
-  }, [authCfg, loginWithGoogle, mode]);
+  }, [authCfg, mode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

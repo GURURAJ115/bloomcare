@@ -18,6 +18,9 @@ export function ProfileModal({
 }) {
   const { user, refreshMe, applyAuth } = useAuth();
   const [name, setName] = useState(user?.displayName || '');
+  const [herEmail, setHerEmail] = useState(
+    user?.linkedPartnerEmail && !user.linkedPartnerEmail.startsWith('pending-') ? user.linkedPartnerEmail : ''
+  );
   const [linkCode, setLinkCode] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +51,20 @@ export function ProfileModal({
       onToast('Profile picture updated!');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveHerEmail = async () => {
+    if (!herEmail.trim()) return;
+    setSaving(true);
+    try {
+      const res = await api.put<{ message: string }>('/api/profile/companion-email', { email: herEmail.trim() });
+      await refreshMe();
+      onToast(res.message);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update email');
     } finally {
       setSaving(false);
     }
@@ -133,14 +150,38 @@ export function ProfileModal({
         </div>
 
         {user.linkedPartnerName && (
-          <div className="bg-sage-50 rounded-2xl p-3 border border-sage-200 flex items-center gap-2.5">
-            <Avatar name={user.linkedPartnerName} url={user.linkedPartnerAvatarUrl} size={34} tone="terra" />
-            <div className="text-xs">
-              <div className="font-extrabold text-sage-700">
-                {user.role === 'CareAdmin' ? 'Caring for' : 'Linked Partner'}
+          <div className="bg-sage-50 rounded-2xl p-3 border border-sage-200 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <Avatar name={user.linkedPartnerName} url={user.linkedPartnerAvatarUrl} size={34} tone="terra" />
+              <div className="text-xs min-w-0">
+                <div className="font-extrabold text-sage-700">
+                  {user.role === 'CareAdmin' ? 'Caring for' : 'Linked Partner'}
+                </div>
+                <div className="font-bold text-ink truncate">{user.linkedPartnerName}</div>
+                {user.linkedPartnerEmail && !user.linkedPartnerEmail.startsWith('pending-') && (
+                  <div className="text-[11px] font-semibold text-muted truncate">{user.linkedPartnerEmail}</div>
+                )}
               </div>
-              <div className="font-bold text-ink">{user.linkedPartnerName}</div>
             </div>
+            {user.role === 'CareAdmin' && (
+              <div className="pt-1 border-t border-sage-200/70 space-y-1">
+                <label className="block text-[10px] font-extrabold uppercase text-sage-700">
+                  Her Companion Sign-In Email (Gmail)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={herEmail}
+                    onChange={(e) => setHerEmail(e.target.value)}
+                    placeholder="hername@gmail.com"
+                    className="flex-1 rounded-xl border-2 border-[#E4DACB] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                  />
+                  <button disabled={saving || !herEmail.trim()} onClick={saveHerEmail} className="btn-duo-sage text-xs px-3 py-1.5">
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

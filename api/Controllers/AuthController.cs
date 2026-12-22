@@ -211,6 +211,7 @@ public class AuthController(
 
         string? linkedName = null;
         string? linkedAvatar = null;
+        string? linkedEmail = null;
         string? inviteCode = user.PartnerInviteCode;
 
         if (user.Role == AppRoles.CareAdmin && user.LinkedOwnerUserId.HasValue)
@@ -218,6 +219,7 @@ public class AuthController(
             var owner = await db.Users.FindAsync(user.LinkedOwnerUserId.Value);
             linkedName = owner?.DisplayName;
             linkedAvatar = owner?.AvatarUrl;
+            linkedEmail = owner?.Email;
             inviteCode = owner?.PartnerInviteCode;
         }
         else
@@ -225,6 +227,7 @@ public class AuthController(
             var partner = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == user.Id);
             linkedName = partner?.DisplayName;
             linkedAvatar = partner?.AvatarUrl;
+            linkedEmail = partner?.Email;
         }
 
         return new UserSummaryDto(
@@ -237,7 +240,8 @@ public class AuthController(
             profile?.OnboardingCompleted ?? true,
             inviteCode,
             linkedName,
-            linkedAvatar
+            linkedAvatar,
+            linkedEmail
         );
     }
 

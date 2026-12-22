@@ -14,6 +14,7 @@ namespace LeanPcos.Api.Controllers;
 public class ProfileController(
     AppDbContext db,
     AuthService authService,
+    UserProvisioningService provisioning,
     IPhotoStorageService photoStorage) : ControllerBase
 {
     [HttpPut("name")]
@@ -28,6 +29,34 @@ public class ProfileController(
             await db.SaveChangesAsync();
         }
         return Ok(new { displayName = user.DisplayName });
+    }
+
+    /// <summary>
+    /// Allows CareAdmin to assign or update her real Gmail/email on a pre-created companion account
+    /// so she lands straight inside it when she signs in with Google.
+    /// </summary>
+    [HttpPut("companion-email")]
+    [Authorize(Roles = AppRoles.CareAdmin)]
+    public async Task<IActionResult> UpdateCompanionEmail([FromBody] UpdateCompanionEmailRequest req)
+    {
+        var (userId, ownerId, _) = AuthService.GetClaims(User);
+        if (ownerId == userId)
+            return BadRequest(new { message = "No separate companion account is linked yet. Re-run setup wizard to create one." });
+
+        var email = req.Email.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@'))
+            return BadRequest(new { message = "Please enter a valid email address." });
+
+        if (await db.Users.AnyAsync(u => u.Email.ToLower() == email && u.Id != ownerId))
+            return Conflict(new { message = "Another account already uses that email." });
+
+        var owner = await db.Users.FindAsync(ownerId);
+        if (owner == null) return NotFound();
+
+        owner.Email = email;
+        owner.EmailVerified = true; // Ready for instant Google Sign-In
+        await db.SaveChangesAsync();
+        return Ok(new { email = owner.Email, message = $"Updated! Tell her to sign in with Google using {owner.Email}." });
     }
 
     [HttpPost("avatar")]
@@ -47,7 +76,10 @@ public class ProfileController(
 
     /// <summary>
     /// Guided Couple / Self Onboarding Wizard.
-    /// Returns a fresh JWT + updated UserSummary (so role/linkedOwnerUserId updates immediately!).
+    /// - "self": configures the logged-in user's own companion profile.
+    /// - "partner_link": links the logged-in user as CareAdmin to an existing User via Invite Code.
+    /// - "partner_create": creates a REAL SEPARATE companion User account for her email (or placeholder + invite code)
+    ///   and links the logged-in user as CareAdmin to it!
     /// </summary>
     [HttpPost("onboarding")]
     public async Task<ActionResult<AuthResponse>> CompleteOnboarding([FromBody] CompleteOnboardingRequest req)
@@ -77,19 +109,57 @@ public class ProfileController(
         {
             if (req.SetupRole == "partner_create")
             {
-                // Boyfriend sets up her details inside his existing workspace
                 user.Role = AppRoles.CareAdmin;
-                if (!user.LinkedOwnerUserId.HasValue)
+
+                // Ensure we have a REAL SEPARATE AppUser row for her companion account!
+                var needsSeparateOwner = !user.LinkedOwnerUserId.HasValue || user.LinkedOwnerUserId.Value == user.Id;
+                var normalizedHerEmail = req.HerEmail?.Trim().ToLowerInvariant();
+
+                if (needsSeparateOwner)
                 {
-                    user.LinkedOwnerUserId = user.Id;
-                }
-                targetOwnerId = user.LinkedOwnerUserId.Value;
-                if (!string.IsNullOrWhiteSpace(req.HerName))
-                {
-                    var ownerUser = await db.Users.FindAsync(targetOwnerId);
-                    if (ownerUser != null && ownerUser.Id != user.Id)
+                    AppUser? existingHer = null;
+                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail))
                     {
-                        ownerUser.DisplayName = req.HerName.Trim();
+                        existingHer = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedHerEmail);
+                        if (existingHer != null && existingHer.Id == user.Id)
+                            return BadRequest(new { message = "Her email must be different from your own partner email!" });
+                    }
+
+                    if (existingHer != null)
+                    {
+                        targetOwnerId = existingHer.Id;
+                    }
+                    else
+                    {
+                        var tempCode = SchemaUpgradeService.GenerateInviteCode();
+                        var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
+                            ? normalizedHerEmail
+                            : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
+
+                        var herUser = await provisioning.ProvisionNewUserAsync(
+                            string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
+                            herEmailToUse,
+                            "google",
+                            onboardingCompleted: true,
+                            emailVerified: true
+                        );
+                        targetOwnerId = herUser.Id;
+                    }
+                    user.LinkedOwnerUserId = targetOwnerId;
+                }
+                else
+                {
+                    targetOwnerId = user.LinkedOwnerUserId!.Value;
+                    var existingOwner = await db.Users.FindAsync(targetOwnerId);
+                    if (existingOwner != null)
+                    {
+                        if (!string.IsNullOrWhiteSpace(req.HerName))
+                            existingOwner.DisplayName = req.HerName.Trim();
+                        if (!string.IsNullOrWhiteSpace(normalizedHerEmail) && normalizedHerEmail != existingOwner.Email)
+                        {
+                            var taken = await db.Users.AnyAsync(u => u.Email.ToLower() == normalizedHerEmail && u.Id != existingOwner.Id);
+                            if (!taken) existingOwner.Email = normalizedHerEmail;
+                        }
                     }
                 }
             }
@@ -129,16 +199,19 @@ public class ProfileController(
 
         string? partnerName = null;
         string? partnerAvatar = null;
+        string? partnerEmail = null;
         if (user.Role == AppRoles.CareAdmin)
         {
             partnerName = ownerEntity?.DisplayName;
             partnerAvatar = ownerEntity?.AvatarUrl;
+            partnerEmail = ownerEntity?.Email;
         }
         else
         {
             var partner = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == user.Id);
             partnerName = partner?.DisplayName;
             partnerAvatar = partner?.AvatarUrl;
+            partnerEmail = partner?.Email;
         }
 
         return Ok(new AuthResponse(
@@ -147,7 +220,7 @@ public class ProfileController(
                 user.Id, user.Email, user.DisplayName, user.Role, targetOwnerId,
                 user.AvatarUrl, prof?.OnboardingCompleted ?? true,
                 ownerEntity?.PartnerInviteCode ?? user.PartnerInviteCode,
-                partnerName, partnerAvatar
+                partnerName, partnerAvatar, partnerEmail
             )
         ));
     }

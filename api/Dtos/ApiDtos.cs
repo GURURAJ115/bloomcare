@@ -18,15 +18,18 @@ public record UserSummaryDto(
     bool OnboardingCompleted = true,
     string? PartnerInviteCode = null,
     string? LinkedPartnerName = null,
-    string? LinkedPartnerAvatarUrl = null
+    string? LinkedPartnerAvatarUrl = null,
+    string? LinkedPartnerEmail = null
 );
 
 public record UpdateProfileNameRequest(string DisplayName);
+public record UpdateCompanionEmailRequest(string Email);
 
 public record CompleteOnboardingRequest(
     string SetupRole, // "self" | "partner_link" | "partner_create"
     string? PartnerInviteCode,
     string? HerName,
+    string? HerEmail,
     int Age,
     double HeightCm,
     double MaintenanceMinKg,

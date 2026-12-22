@@ -17,6 +17,7 @@ export function OnboardingPage({
   const [setupRole, setSetupRole] = useState<'self' | 'partner_link' | 'partner_create'>('self');
   const [inviteCode, setInviteCode] = useState('');
   const [herName, setHerName] = useState(user?.displayName || '');
+  const [herEmail, setHerEmail] = useState('');
   const [age, setAge] = useState(24);
   const [heightCm, setHeightCm] = useState(162);
   const [minKg, setMinKg] = useState(50);
@@ -39,6 +40,7 @@ export function OnboardingPage({
         setupRole: overrideRole || setupRole,
         partnerInviteCode: inviteCode,
         herName,
+        herEmail: herEmail.trim() || null,
         age,
         heightCm,
         maintenanceMinKg: minKg,
@@ -54,7 +56,17 @@ export function OnboardingPage({
         healthFactors,
       });
       applyAuth(res);
-      onToast(overrideRole === 'partner_link' ? 'Linked to her BloomCare workspace! 💛' : 'Your personalized BloomCare space is ready! 🌱');
+      const roleUsed = overrideRole || setupRole;
+      if (roleUsed === 'partner_link') {
+        onToast('Linked to her BloomCare workspace! 💛');
+      } else if (roleUsed === 'partner_create') {
+        const emailHint = res.user.linkedPartnerEmail && !res.user.linkedPartnerEmail.startsWith('pending-')
+          ? `Tell her to sign in with Google using ${res.user.linkedPartnerEmail}!`
+          : `Share Invite Code ${res.user.partnerInviteCode} from your Profile!`;
+        onToast(`Her companion account is ready! ${emailHint}`);
+      } else {
+        onToast('Your personalized BloomCare space is ready! 🌱');
+      }
       onDone();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not complete setup');
@@ -157,6 +169,23 @@ export function OnboardingPage({
                   <label className="font-bold text-muted block mb-1">Her Display Name</label>
                   <input value={herName} onChange={(e) => setHerName(e.target.value)} className="w-full rounded-xl border-2 border-[#E4DACB] bg-cream px-3 py-2 font-semibold" />
                 </div>
+                {setupRole === 'partner_create' && (
+                  <div className="col-span-2 bg-terracotta-50 border border-terracotta-100 rounded-2xl p-3 space-y-1.5">
+                    <label className="font-extrabold text-terracotta-600 block">
+                      Her Gmail / Sign-In Email (so she gets her own login!)
+                    </label>
+                    <input
+                      type="email"
+                      value={herEmail}
+                      onChange={(e) => setHerEmail(e.target.value)}
+                      placeholder="hername@gmail.com"
+                      className="w-full rounded-xl border-2 border-[#E4DACB] bg-white px-3 py-2 font-semibold"
+                    />
+                    <p className="text-[11px] font-semibold text-muted">
+                      We’ll create a separate companion account for her email. When she taps <strong>Continue with Google</strong> using this Gmail, she lands right inside the profile you set up! (Or leave blank & share the Invite Code later.)
+                    </p>
+                  </div>
+                )}
                 <div>
                   <label className="font-bold text-muted block mb-1">Age</label>
                   <input type="number" value={age} onChange={(e) => setAge(Number(e.target.value))} className="w-full rounded-xl border-2 border-[#E4DACB] bg-cream px-3 py-2 font-semibold" />
