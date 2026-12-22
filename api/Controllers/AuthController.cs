@@ -15,13 +15,19 @@ public class AuthController(
     AppDbContext db,
     AuthService authService,
     UserProvisioningService provisioning,
+    EmailService emailService,
+    IWebHostEnvironment env,
     IConfiguration config) : ControllerBase
 {
     [HttpGet("config")]
     public ActionResult<AuthConfigDto> GetConfig()
     {
         var clientId = config["Google:ClientId"];
-        return Ok(new AuthConfigDto(!string.IsNullOrWhiteSpace(clientId), string.IsNullOrWhiteSpace(clientId) ? null : clientId));
+        return Ok(new AuthConfigDto(
+            !string.IsNullOrWhiteSpace(clientId),
+            string.IsNullOrWhiteSpace(clientId) ? null : clientId,
+            emailService.IsDeliveryConfigured()
+        ));
     }
 
     [HttpPost("login")]
@@ -32,14 +38,22 @@ public class AuthController(
         if (user == null || !BCrypt.Net.BCrypt.Verify(req.Password, user.PasswordHash))
             return Unauthorized(new { message = "Incorrect email or password." });
 
+        if (!user.EmailVerified)
+            return StatusCode(403, new
+            {
+                requiresVerification = true,
+                email = user.Email,
+                message = "Please verify your email with the 6-digit code first."
+            });
+
         return Ok(await BuildAuthResponseAsync(user));
     }
 
     [HttpPost("register")]
-    public async Task<ActionResult<AuthResponse>> Register([FromBody] RegisterRequest req)
+    public async Task<ActionResult<RegisterResponseDto>> Register([FromBody] RegisterRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(req.Password) || req.Password.Length < 6)
+        if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') || string.IsNullOrWhiteSpace(req.Password) || req.Password.Length < 6)
             return BadRequest(new { message = "Please provide a valid email and a password of at least 6 characters." });
 
         if (await db.Users.AnyAsync(u => u.Email.ToLower() == email))
@@ -50,15 +64,77 @@ public class AuthController(
             email,
             "local",
             BCrypt.Net.BCrypt.HashPassword(req.Password),
-            onboardingCompleted: false
+            onboardingCompleted: false,
+            emailVerified: false
         );
+
+        var code = GenerateSixDigitCode();
+        user.EmailVerificationCode = code;
+        user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+        await db.SaveChangesAsync();
+
+        var sent = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
+        var message = sent
+            ? $"We sent a 6-digit verification code to {user.Email}. Check your inbox (and spam folder)!"
+            : env.IsDevelopment()
+                ? "Email delivery isn't configured locally — use the dev preview code below."
+                : "Email sender isn't configured on the server yet (add RESEND_API_KEY in Render). For instant verified access, please tap Continue with Google!";
+
+        return Ok(new RegisterResponseDto(true, user.Email, message, (!sent && env.IsDevelopment()) ? code : null));
+    }
+
+    [HttpPost("verify-email")]
+    public async Task<ActionResult<AuthResponse>> VerifyEmail([FromBody] VerifyEmailRequest req)
+    {
+        var email = req.Email.Trim().ToLowerInvariant();
+        var code = req.Code.Trim();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+        if (user == null)
+            return NotFound(new { message = "Account not found." });
+
+        if (user.EmailVerified)
+            return Ok(await BuildAuthResponseAsync(user));
+
+        if (string.IsNullOrWhiteSpace(user.EmailVerificationCode) || user.EmailVerificationCode != code)
+            return BadRequest(new { message = "That 6-digit code doesn't match. Please check and try again." });
+
+        if (user.EmailVerificationExpiresAtUtc.HasValue && user.EmailVerificationExpiresAtUtc.Value < DateTime.UtcNow)
+            return BadRequest(new { message = "That code expired. Tap 'Resend code' to get a fresh one!" });
+
+        user.EmailVerified = true;
+        user.EmailVerificationCode = null;
+        user.EmailVerificationExpiresAtUtc = null;
+        await db.SaveChangesAsync();
 
         return Ok(await BuildAuthResponseAsync(user));
     }
 
+    [HttpPost("resend-code")]
+    public async Task<ActionResult<RegisterResponseDto>> ResendCode([FromBody] ResendCodeRequest req)
+    {
+        var email = req.Email.Trim().ToLowerInvariant();
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+        if (user == null) return NotFound(new { message = "Account not found." });
+        if (user.EmailVerified) return Ok(new RegisterResponseDto(false, user.Email, "Email is already verified — you can sign in!"));
+
+        var code = GenerateSixDigitCode();
+        user.EmailVerificationCode = code;
+        user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+        await db.SaveChangesAsync();
+
+        var sent = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
+        var message = sent
+            ? $"Sent a fresh 6-digit code to {user.Email}!"
+            : env.IsDevelopment()
+                ? "Email delivery isn't configured locally — use the dev preview code below."
+                : "Email sender isn't configured yet (add RESEND_API_KEY in Render). Please use Continue with Google!";
+
+        return Ok(new RegisterResponseDto(true, user.Email, message, (!sent && env.IsDevelopment()) ? code : null));
+    }
+
     /// <summary>
     /// Seamless Google Account Sign-Up & Sign-In using verified Google ID Token.
-    /// Captures name, email, and profile picture automatically on login.
+    /// Automatically marks EmailVerified = true and captures name, email & profile photo.
     /// </summary>
     [HttpPost("google")]
     public async Task<ActionResult<AuthResponse>> GoogleSignIn([FromBody] GoogleAuthRequest req)
@@ -93,12 +169,14 @@ public class AuthController(
                 "google",
                 googleSubjectId: payload.Subject,
                 avatarUrl: payload.Picture,
-                onboardingCompleted: false
+                onboardingCompleted: false,
+                emailVerified: true
             );
         }
         else
         {
             var dirty = false;
+            if (!user.EmailVerified) { user.EmailVerified = true; dirty = true; }
             if (string.IsNullOrWhiteSpace(user.GoogleSubjectId))
             {
                 user.GoogleSubjectId = payload.Subject;
@@ -168,4 +246,6 @@ public class AuthController(
         var token = authService.CreateToken(user);
         return new AuthResponse(token, await BuildUserSummaryAsync(user));
     }
+
+    private static string GenerateSixDigitCode() => Random.Shared.Next(100000, 999999).ToString();
 }

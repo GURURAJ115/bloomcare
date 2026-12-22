@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { api, TOKEN_KEY } from '../lib/api';
-import type { AuthResponse, UserSummary } from '../types';
+import type { AuthResponse, RegisterResponseDto, UserSummary } from '../types';
 
 interface AuthContextValue {
   user: UserSummary | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserSummary>;
-  register: (displayName: string, email: string, password: string) => Promise<UserSummary>;
+  register: (displayName: string, email: string, password: string) => Promise<RegisterResponseDto>;
+  verifyEmail: (email: string, code: string) => Promise<UserSummary>;
+  resendCode: (email: string) => Promise<RegisterResponseDto>;
   loginWithGoogle: (idToken: string) => Promise<UserSummary>;
   applyAuth: (res: AuthResponse) => UserSummary;
   refreshMe: () => Promise<void>;
@@ -48,7 +50,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     applyAuth(await api.post<AuthResponse>('/api/auth/login', { email, password }));
 
   const register = async (displayName: string, email: string, password: string) =>
-    applyAuth(await api.post<AuthResponse>('/api/auth/register', { displayName, email, password }));
+    api.post<RegisterResponseDto>('/api/auth/register', { displayName, email, password });
+
+  const verifyEmail = async (email: string, code: string) =>
+    applyAuth(await api.post<AuthResponse>('/api/auth/verify-email', { email, code }));
+
+  const resendCode = async (email: string) =>
+    api.post<RegisterResponseDto>('/api/auth/resend-code', { email });
 
   const loginWithGoogle = async (idToken: string) =>
     applyAuth(await api.post<AuthResponse>('/api/auth/google', { idToken }));
@@ -59,7 +67,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, applyAuth, refreshMe, logout }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, register, verifyEmail, resendCode, loginWithGoogle, applyAuth, refreshMe, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

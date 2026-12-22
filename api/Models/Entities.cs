@@ -28,6 +28,10 @@ public class AppUser
     public string? AvatarUrl { get; set; }
     [MaxLength(12)]
     public string? PartnerInviteCode { get; set; }
+    public bool EmailVerified { get; set; } = true; // Google & seeded accounts are pre-verified
+    [MaxLength(12)]
+    public string? EmailVerificationCode { get; set; }
+    public DateTime? EmailVerificationExpiresAtUtc { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public UserProfile? Profile { get; set; }

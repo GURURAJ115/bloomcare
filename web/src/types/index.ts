@@ -282,6 +282,14 @@ export interface PeriodSignalAlertDto {
 export interface AuthConfigDto {
   googleEnabled: boolean;
   googleClientId?: string | null;
+  emailVerificationDeliveryConfigured?: boolean;
+}
+
+export interface RegisterResponseDto {
+  requiresVerification: boolean;
+  email: string;
+  message: string;
+  devCodePreview?: string | null;
 }
 
 export interface DailyDigestDto {

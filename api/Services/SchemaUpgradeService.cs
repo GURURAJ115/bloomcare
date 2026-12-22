@@ -21,6 +21,9 @@ public static class SchemaUpgradeService
                 @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""GoogleSubjectId"" character varying(120);",
                 @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""AvatarUrl"" character varying(500);",
                 @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""PartnerInviteCode"" character varying(12);",
+                @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailVerified"" boolean NOT NULL DEFAULT true;",
+                @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailVerificationCode"" character varying(12);",
+                @"ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""EmailVerificationExpiresAtUtc"" timestamp with time zone;",
                 @"ALTER TABLE ""UserProfiles"" ADD COLUMN IF NOT EXISTS ""OnboardingCompleted"" boolean NOT NULL DEFAULT true;",
                 @"ALTER TABLE ""UserProfiles"" ADD COLUMN IF NOT EXISTS ""FoodStaples"" character varying(300) NOT NULL DEFAULT '';",
                 @"ALTER TABLE ""UserProfiles"" ADD COLUMN IF NOT EXISTS ""DislikesOrAllergies"" character varying(200) NOT NULL DEFAULT '';",
@@ -50,6 +53,9 @@ public static class SchemaUpgradeService
             await EnsureSqliteColumnAsync(db, "Users", "GoogleSubjectId", "TEXT NULL");
             await EnsureSqliteColumnAsync(db, "Users", "AvatarUrl", "TEXT NULL");
             await EnsureSqliteColumnAsync(db, "Users", "PartnerInviteCode", "TEXT NULL");
+            await EnsureSqliteColumnAsync(db, "Users", "EmailVerified", "INTEGER NOT NULL DEFAULT 1");
+            await EnsureSqliteColumnAsync(db, "Users", "EmailVerificationCode", "TEXT NULL");
+            await EnsureSqliteColumnAsync(db, "Users", "EmailVerificationExpiresAtUtc", "TEXT NULL");
             await EnsureSqliteColumnAsync(db, "UserProfiles", "OnboardingCompleted", "INTEGER NOT NULL DEFAULT 1");
             await EnsureSqliteColumnAsync(db, "UserProfiles", "FoodStaples", "TEXT NOT NULL DEFAULT ''");
             await EnsureSqliteColumnAsync(db, "UserProfiles", "DislikesOrAllergies", "TEXT NOT NULL DEFAULT ''");

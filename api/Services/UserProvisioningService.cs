@@ -17,7 +17,8 @@ public class UserProvisioningService(AppDbContext db)
         string? passwordHash = null,
         string? googleSubjectId = null,
         string? avatarUrl = null,
-        bool onboardingCompleted = false)
+        bool onboardingCompleted = false,
+        bool emailVerified = true)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
         var user = new AppUser
@@ -29,6 +30,7 @@ public class UserProvisioningService(AppDbContext db)
             GoogleSubjectId = googleSubjectId,
             AvatarUrl = avatarUrl,
             PartnerInviteCode = SchemaUpgradeService.GenerateInviteCode(),
+            EmailVerified = emailVerified,
             PasswordHash = passwordHash ?? BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"))
         };
         db.Users.Add(user);

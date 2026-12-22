@@ -78,6 +78,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient("gemini", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("cloudinary", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient("email", client => client.Timeout = TimeSpan.FromSeconds(15));
 
 // Storage provider: Local (dev) or Cloudinary (free zero-card prod)
 var storageProvider = builder.Configuration["Storage:Provider"] ?? "Local";
@@ -89,6 +90,7 @@ else
 // Domain Services
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<UserProvisioningService>();
+builder.Services.AddScoped<EmailService>();
 builder.Services.AddScoped<KeyProtectionService>();
 builder.Services.AddScoped<NutritionEstimatorService>();
 builder.Services.AddScoped<GeminiAnalysisService>();

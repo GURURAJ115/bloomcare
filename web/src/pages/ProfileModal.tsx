@@ -3,6 +3,7 @@ import { Camera, Copy, RefreshCw, X } from 'lucide-react';
 import { api, compressImage } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { Avatar } from '../components/Avatar';
+import type { AuthResponse } from '../types';
 
 export function ProfileModal({
   open,
@@ -15,8 +16,9 @@ export function ProfileModal({
   onToast: (msg: string) => void;
   onReopenOnboarding: () => void;
 }) {
-  const { user, refreshMe } = useAuth();
+  const { user, refreshMe, applyAuth } = useAuth();
   const [name, setName] = useState(user?.displayName || '');
+  const [linkCode, setLinkCode] = useState('');
   const [saving, setSaving] = useState(false);
 
   if (!open || !user) return null;
@@ -55,6 +57,38 @@ export function ProfileModal({
     if (!user.partnerInviteCode) return;
     navigator.clipboard.writeText(user.partnerInviteCode);
     onToast(`Invite code ${user.partnerInviteCode} copied!`);
+  };
+
+  const linkPartner = async () => {
+    if (!linkCode.trim()) return;
+    setSaving(true);
+    try {
+      const res = await api.post<AuthResponse>('/api/profile/onboarding', {
+        setupRole: 'partner_link',
+        partnerInviteCode: linkCode.trim().toUpperCase(),
+        age: 24,
+        heightCm: 162,
+        maintenanceMinKg: 50,
+        maintenanceMaxKg: 52,
+        waterTargetMl: 2500,
+        stepTarget: 4500,
+        proteinTargetG: 55,
+        fiberTargetG: 25,
+        livingContext: '',
+        goalSummary: '',
+        foodStaples: '',
+        dislikesOrAllergies: '',
+        healthFactors: '',
+      });
+      applyAuth(res);
+      setLinkCode('');
+      onToast('Linked to partner workspace! 💛');
+      onClose();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invite code not found');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -123,6 +157,24 @@ export function ProfileModal({
             </button>
           </div>
         )}
+
+        <div className="space-y-1.5 pt-1 border-t border-[#EDE4D8]">
+          <label className="block text-[10px] font-extrabold uppercase text-muted">
+            Have a Partner Invite Code?
+          </label>
+          <div className="flex gap-2">
+            <input
+              value={linkCode}
+              onChange={(e) => setLinkCode(e.target.value.toUpperCase())}
+              placeholder="e.g. NSVXP7"
+              maxLength={8}
+              className="flex-1 rounded-2xl border-2 border-[#E4DACB] bg-cream px-3 py-2 text-sm font-display tracking-widest uppercase"
+            />
+            <button disabled={saving || !linkCode.trim()} onClick={linkPartner} className="btn-duo-terra text-xs px-3 py-2">
+              Link
+            </button>
+          </div>
+        </div>
 
         <button
           onClick={() => {

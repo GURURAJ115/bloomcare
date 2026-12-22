@@ -2,8 +2,11 @@ namespace LeanPcos.Api.Dtos;
 
 public record LoginRequest(string Email, string Password);
 public record RegisterRequest(string DisplayName, string Email, string Password);
+public record RegisterResponseDto(bool RequiresVerification, string Email, string Message, string? DevCodePreview = null);
+public record VerifyEmailRequest(string Email, string Code);
+public record ResendCodeRequest(string Email);
 public record GoogleAuthRequest(string IdToken);
-public record AuthConfigDto(bool GoogleEnabled, string? GoogleClientId);
+public record AuthConfigDto(bool GoogleEnabled, string? GoogleClientId, bool EmailVerificationDeliveryConfigured);
 public record AuthResponse(string Token, UserSummaryDto User);
 public record UserSummaryDto(
     int Id,
