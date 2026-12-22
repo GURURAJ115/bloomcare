@@ -5,6 +5,8 @@ using System.Net.Mail;
 
 namespace LeanPcos.Api.Services;
 
+public record EmailSendResult(bool Sent, string? ErrorDetail);
+
 /// <summary>
 /// Sends 6-digit email verification codes via Resend REST API (free 3,000/mo)
 /// OR standard SMTP (e.g. Gmail App Password).
@@ -16,7 +18,7 @@ public class EmailService(
 {
     public bool IsDeliveryConfigured()
     {
-        var resendKey = Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"];
+        var resendKey = (Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"])?.Trim();
         if (!string.IsNullOrWhiteSpace(resendKey)) return true;
 
         var smtpHost = config["Smtp:Host"];
@@ -25,7 +27,7 @@ public class EmailService(
         return !string.IsNullOrWhiteSpace(smtpHost) && !string.IsNullOrWhiteSpace(smtpUser) && !string.IsNullOrWhiteSpace(smtpPass);
     }
 
-    public async Task<bool> SendVerificationCodeAsync(string toEmail, string displayName, string code)
+    public async Task<EmailSendResult> SendVerificationCodeAsync(string toEmail, string displayName, string code)
     {
         var subject = $"{code} is your BloomCare verification code";
         var html = $"""
@@ -37,13 +39,13 @@ public class EmailService(
             </div>
             """;
 
-        // 1. Prefer Resend REST API (works reliably on Render Free Tier — no blocked SMTP ports!)
-        var resendKey = Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"];
+        // 1. Prefer Resend REST API (HTTPS — never blocked by Render)
+        var resendKey = (Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"])?.Trim();
         if (!string.IsNullOrWhiteSpace(resendKey))
         {
             try
             {
-                var from = config["Email:From"] ?? "BloomCare <onboarding@resend.dev>";
+                var from = (Environment.GetEnvironmentVariable("EMAIL_FROM") ?? config["Email:From"] ?? "BloomCare <onboarding@resend.dev>").Trim();
                 var client = httpClientFactory.CreateClient("email");
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", resendKey);
                 var res = await client.PostAsJsonAsync("https://api.resend.com/emails", new
@@ -53,12 +55,19 @@ public class EmailService(
                     subject,
                     html
                 });
-                if (res.IsSuccessStatusCode) return true;
-                logger.LogWarning("Resend failed ({Status}): {Body}", res.StatusCode, await res.Content.ReadAsStringAsync());
+                if (res.IsSuccessStatusCode) return new EmailSendResult(true, null);
+
+                var errBody = await res.Content.ReadAsStringAsync();
+                logger.LogWarning("Resend failed ({Status}): {Body}", res.StatusCode, errBody);
+                var snippet = errBody.Length > 180 ? errBody[..180] : errBody;
+                if ((int)res.StatusCode == 403 && errBody.Contains("testing emails", StringComparison.OrdinalIgnoreCase))
+                    return new EmailSendResult(false, "Resend free sandbox (onboarding@resend.dev) only sends to your own Resend account email until you verify a domain. Use 'Continue with Google' or verify a domain in Resend!");
+                return new EmailSendResult(false, $"Resend returned {(int)res.StatusCode}: {snippet}");
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Resend email error");
+                return new EmailSendResult(false, $"Resend error: {ex.Message}");
             }
         }
 
@@ -78,14 +87,15 @@ public class EmailService(
                 };
                 var mail = new MailMessage(smtpUser, toEmail, subject, html) { IsBodyHtml = true };
                 await smtp.SendMailAsync(mail);
-                return true;
+                return new EmailSendResult(true, null);
             }
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "SMTP email error");
+                return new EmailSendResult(false, $"SMTP error: {ex.Message}");
             }
         }
 
-        return false;
+        return new EmailSendResult(false, "No RESEND_API_KEY or SMTP settings found on server. For instant verified access, tap Continue with Google!");
     }
 }

@@ -73,14 +73,14 @@ public class AuthController(
         user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
         await db.SaveChangesAsync();
 
-        var sent = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
-        var message = sent
+        var result = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
+        var message = result.Sent
             ? $"We sent a 6-digit verification code to {user.Email}. Check your inbox (and spam folder)!"
             : env.IsDevelopment()
-                ? "Email delivery isn't configured locally — use the dev preview code below."
-                : "Email sender isn't configured on the server yet (add RESEND_API_KEY in Render). For instant verified access, please tap Continue with Google!";
+                ? $"Email not sent locally ({result.ErrorDetail}) — use the dev preview code below."
+                : $"Could not send verification email: {result.ErrorDetail}";
 
-        return Ok(new RegisterResponseDto(true, user.Email, message, (!sent && env.IsDevelopment()) ? code : null));
+        return Ok(new RegisterResponseDto(true, user.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
     }
 
     [HttpPost("verify-email")]
@@ -122,14 +122,14 @@ public class AuthController(
         user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
         await db.SaveChangesAsync();
 
-        var sent = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
-        var message = sent
+        var result = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
+        var message = result.Sent
             ? $"Sent a fresh 6-digit code to {user.Email}!"
             : env.IsDevelopment()
-                ? "Email delivery isn't configured locally — use the dev preview code below."
-                : "Email sender isn't configured yet (add RESEND_API_KEY in Render). Please use Continue with Google!";
+                ? $"Email not sent locally ({result.ErrorDetail}) — use the dev preview code below."
+                : $"Could not send verification email: {result.ErrorDetail}";
 
-        return Ok(new RegisterResponseDto(true, user.Email, message, (!sent && env.IsDevelopment()) ? code : null));
+        return Ok(new RegisterResponseDto(true, user.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
     }
 
     /// <summary>
