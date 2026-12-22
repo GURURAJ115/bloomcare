@@ -129,7 +129,7 @@ export function AdminShell({
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b-2 border-[#E6DDD0]">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-2xl bg-terracotta-500 text-white flex items-center justify-center shadow-duo-terra">
+            <span className="w-9 h-9 rounded-2xl bg-terracotta-500 text-white flex items-center justify-center shadow-duo-terra shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </span>
             <div>
@@ -138,7 +138,7 @@ export function AdminShell({
             </div>
           </div>
 
-          <button onClick={logout} className="btn-duo-soft text-xs py-2 px-3">
+          <button onClick={logout} className="btn-duo-soft text-xs py-2 px-3 whitespace-nowrap shrink-0">
             <LogOut className="w-4 h-4" />
             Sign Out
           </button>
