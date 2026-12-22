@@ -11,7 +11,7 @@ export function NotesSettingsPage({ onToast }: { onToast: (msg: string) => void 
   const [moodContext, setMoodContext] = useState('any');
 
   const [apiKeyInput, setApiKeyInput] = useState('');
-  const [modelName, setModelName] = useState('gemini-2.5-flash');
+  const [modelName, setModelName] = useState('gemini-3.5-flash-lite');
   const [dailyLimit, setDailyLimit] = useState(25);
   const [isEnabled, setIsEnabled] = useState(false);
   const [testResult, setTestResult] = useState<TestAiKeyResultDto | null>(null);
@@ -197,15 +197,19 @@ export function NotesSettingsPage({ onToast }: { onToast: (msg: string) => void 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className="block text-xs font-bold text-muted mb-1">Model</label>
-              <select
+              <input
+                list="gemini-model-options"
                 value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
+                placeholder="gemini-3.5-flash-lite"
                 className="w-full rounded-2xl border-2 border-[#E4DACB] bg-cream px-2.5 py-2 text-sm font-semibold"
-              >
-                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-              </select>
+              />
+              <datalist id="gemini-model-options">
+                <option value="gemini-3.5-flash-lite" />
+                <option value="gemini-3.5-flash" />
+                <option value="gemini-3.0-flash" />
+                <option value="gemini-2.5-pro" />
+              </datalist>
             </div>
             <div>
               <label className="block text-xs font-bold text-muted mb-1">Daily Call Cap</label>

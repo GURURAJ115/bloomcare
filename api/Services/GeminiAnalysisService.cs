@@ -46,7 +46,7 @@ public class GeminiAnalysisService(
         var cfg = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == ownerUserId);
         if (cfg == null)
         {
-            cfg = new UserAiConfig { OwnerUserId = ownerUserId, Provider = "gemini", ModelName = "gemini-2.5-flash", DailyCallLimit = 25 };
+            cfg = new UserAiConfig { OwnerUserId = ownerUserId, Provider = "gemini", ModelName = "gemini-3.5-flash-lite", DailyCallLimit = 25 };
             db.UserAiConfigs.Add(cfg);
             await db.SaveChangesAsync();
         }

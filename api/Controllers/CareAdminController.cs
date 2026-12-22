@@ -306,7 +306,7 @@ public class CareAdminController(
             cfg.KeyPreview = KeyProtectionService.MaskKey(req.ApiKey);
         }
 
-        cfg.ModelName = string.IsNullOrWhiteSpace(req.ModelName) ? "gemini-2.5-flash" : req.ModelName.Trim();
+        cfg.ModelName = string.IsNullOrWhiteSpace(req.ModelName) ? "gemini-3.5-flash-lite" : req.ModelName.Trim();
         cfg.DailyCallLimit = Math.Clamp(req.DailyCallLimit, 5, 200);
         cfg.IsEnabled = req.IsEnabled && !string.IsNullOrEmpty(cfg.EncryptedApiKey);
         cfg.UpdatedAtUtc = DateTime.UtcNow;

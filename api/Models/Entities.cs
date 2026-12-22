@@ -361,7 +361,7 @@ public class UserAiConfig
     [MaxLength(40)]
     public string Provider { get; set; } = "gemini";
     [MaxLength(80)]
-    public string ModelName { get; set; } = "gemini-2.5-flash";
+    public string ModelName { get; set; } = "gemini-3.5-flash-lite";
     public string? EncryptedApiKey { get; set; }
     [MaxLength(32)]
     public string? KeyPreview { get; set; } // e.g. AIza...7f3Q (never exposes full key)

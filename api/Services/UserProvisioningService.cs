@@ -58,7 +58,7 @@ public class UserProvisioningService(AppDbContext db)
         {
             OwnerUserId = user.Id,
             Provider = "gemini",
-            ModelName = "gemini-2.5-flash",
+            ModelName = "gemini-3.5-flash-lite",
             IsEnabled = false,
             DailyCallLimit = 25
         });

@@ -10,6 +10,16 @@ public static class SeedData
     {
         await db.Database.EnsureCreatedAsync();
 
+        // Auto-upgrade any legacy deprecated gemini-2.5-flash configs on deploy
+        var legacyAi = await db.UserAiConfigs
+            .Where(a => a.ModelName == "gemini-2.5-flash")
+            .ToListAsync();
+        if (legacyAi.Count > 0)
+        {
+            foreach (var cfg in legacyAi) cfg.ModelName = "gemini-3.5-flash-lite";
+            await db.SaveChangesAsync();
+        }
+
         if (!await db.Users.AnyAsync())
         {
             var her = new AppUser
@@ -62,7 +72,7 @@ public static class SeedData
             {
                 OwnerUserId = her.Id,
                 Provider = "gemini",
-                ModelName = "gemini-2.5-flash",
+                ModelName = "gemini-3.5-flash-lite",
                 IsEnabled = false,
                 DailyCallLimit = 25,
                 CallsToday = 0
