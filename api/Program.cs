@@ -6,24 +6,50 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Database: SQLite for zero-setup local dev; swap "Provider": "Postgres" for Neon in Phase 3
-var dbProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
-var connStr = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? "Data Source=bloomcare.db";
+// Helper: converts Neon's postgres:// or postgresql:// URI into an Npgsql connection string automatically
+static string NormalizePostgresConnectionString(string raw)
+{
+    if (!raw.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) &&
+        !raw.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+        return raw;
+
+    var uri = new Uri(raw);
+    var userInfo = uri.UserInfo.Split(':', 2);
+    var csb = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Username = Uri.UnescapeDataString(userInfo[0]),
+        Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "",
+        Database = uri.AbsolutePath.TrimStart('/'),
+        SslMode = SslMode.Require
+    };
+    return csb.ConnectionString;
+}
+
+// Database: SQLite for zero-setup local dev; Postgres (Neon) when Database__Provider=Postgres or DATABASE_URL is set
+var neonUrl = Environment.GetEnvironmentVariable("DATABASE_URL");
+var dbProvider = builder.Configuration["Database:Provider"]
+    ?? (!string.IsNullOrWhiteSpace(neonUrl) ? "Postgres" : "Sqlite");
+var rawConnStr = !string.IsNullOrWhiteSpace(neonUrl)
+    ? neonUrl
+    : (builder.Configuration.GetConnectionString("DefaultConnection") ?? "Data Source=bloomcare.db");
 
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
     if (dbProvider.Equals("Postgres", StringComparison.OrdinalIgnoreCase))
-        options.UseNpgsql(connStr);
+        options.UseNpgsql(NormalizePostgresConnectionString(rawConnStr));
     else
-        options.UseSqlite(connStr);
+        options.UseSqlite(rawConnStr);
 });
 
 // Persistent Data Protection keys for encrypting BYOK Gemini API keys at rest
-var keysDir = Path.Combine(builder.Environment.ContentRootPath, "dataprotection-keys");
+var keysDir = Environment.GetEnvironmentVariable("DATA_PROTECTION_KEYS_DIR")
+    ?? Path.Combine(builder.Environment.ContentRootPath, "dataprotection-keys");
 Directory.CreateDirectory(keysDir);
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(keysDir))
@@ -51,12 +77,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
 builder.Services.AddAuthorization();
 builder.Services.AddHttpClient("gemini", client => client.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddHttpClient("cloudinary", client => client.Timeout = TimeSpan.FromSeconds(30));
+
+// Storage provider: Local (dev) or Cloudinary (free zero-card prod)
+var storageProvider = builder.Configuration["Storage:Provider"] ?? "Local";
+if (storageProvider.Equals("Cloudinary", StringComparison.OrdinalIgnoreCase))
+    builder.Services.AddScoped<IPhotoStorageService, CloudinaryPhotoStorageService>();
+else
+    builder.Services.AddScoped<IPhotoStorageService, LocalPhotoStorageService>();
 
 // Domain Services
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<UserProvisioningService>();
 builder.Services.AddScoped<KeyProtectionService>();
-builder.Services.AddScoped<IPhotoStorageService, LocalPhotoStorageService>();
 builder.Services.AddScoped<NutritionEstimatorService>();
 builder.Services.AddScoped<GeminiAnalysisService>();
 builder.Services.AddScoped<DoctorReportPdfService>();
@@ -64,9 +97,12 @@ builder.Services.AddScoped<GamificationService>();
 builder.Services.AddScoped<CycleIntelligenceService>();
 builder.Services.AddScoped<ReminderService>();
 
-// CORS for Vite dev server & future PWA origins
-var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? ["http://localhost:5173", "http://127.0.0.1:5173"];
+// CORS: reads Cors:AllowedOrigins array OR comma-separated CORS_ALLOWED_ORIGINS env var
+var envOrigins = Environment.GetEnvironmentVariable("CORS_ALLOWED_ORIGINS");
+var allowedOrigins = !string.IsNullOrWhiteSpace(envOrigins)
+    ? envOrigins.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+    : (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+        ?? ["http://localhost:5173", "http://127.0.0.1:5173"]);
 
 builder.Services.AddCors(options =>
 {
@@ -89,13 +125,17 @@ using (var scope = app.Services.CreateScope())
     await SeedData.InitializeAsync(db);
 }
 
-var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
-Directory.CreateDirectory(uploadsPath);
-app.UseStaticFiles(new StaticFileOptions
+// Serve local uploaded photos only when using Local storage
+if (!storageProvider.Equals("Cloudinary", StringComparison.OrdinalIgnoreCase))
 {
-    FileProvider = new PhysicalFileProvider(uploadsPath),
-    RequestPath = "/uploads"
-});
+    var uploadsPath = Path.Combine(app.Environment.ContentRootPath, "uploads");
+    Directory.CreateDirectory(uploadsPath);
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(uploadsPath),
+        RequestPath = "/uploads"
+    });
+}
 
 if (app.Environment.IsDevelopment())
 {
@@ -107,7 +147,15 @@ app.UseCors("AppCors");
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "BloomCare Lean PCOS API", phase = 2, time = DateTime.UtcNow }));
+app.MapGet("/api/health", () => Results.Ok(new
+{
+    status = "ok",
+    service = "BloomCare Lean PCOS API",
+    phase = 3,
+    db = dbProvider,
+    storage = storageProvider,
+    time = DateTime.UtcNow
+}));
 app.MapControllers();
 
 app.Run();

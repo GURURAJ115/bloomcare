@@ -1,0 +1,31 @@
+name: BloomCare Free Reminder & Digest Cron
+
+on:
+  schedule:
+    # Runs every 30 min during waking IST hours (07:00–23:00 IST ≈ 01:30–17:30 UTC)
+    # Conserves Neon's 100 CU-hours/month free tier while catching overdue meds/water!
+    - cron: '*/30 1-17 * * *'
+    # Nightly End-of-Day Dual Digest at ~22:00 IST (16:30 UTC)
+    - cron: '30 16 * * *'
+  workflow_dispatch:
+
+jobs:
+  run-reminders:
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '*/30 1-17 * * *' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Trigger reminder checks on Render API
+        run: |
+          curl -fsSL -X POST "${{ secrets.BLOOMCARE_API_URL }}/api/jobs/run-checks" \
+            -H "X-Job-Secret: ${{ secrets.BLOOMCARE_JOB_SECRET }}" \
+            -m 90 || echo "API waking up or skipped"
+
+  run-eod-digest:
+    runs-on: ubuntu-latest
+    if: github.event.schedule == '30 16 * * *' || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Trigger End-of-Day dual digest
+        run: |
+          curl -fsSL -X POST "${{ secrets.BLOOMCARE_API_URL }}/api/jobs/eod-digest" \
+            -H "X-Job-Secret: ${{ secrets.BLOOMCARE_JOB_SECRET }}" \
+            -m 120 || echo "Digest trigger skipped"

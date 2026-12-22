@@ -1,0 +1,38 @@
+# Render Blueprint for BloomCare (.NET 8 Free Docker Web Service)
+# Connect this repo in Render -> Blueprints -> Apply, then fill in the sync: false secrets.
+services:
+  - type: web
+    name: bloomcare-api
+    runtime: docker
+    plan: free
+    rootDir: api
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Database__Provider
+        value: Postgres
+      - key: DATABASE_URL
+        sync: false # Paste your Neon PostgreSQL URI (postgres://...)
+      - key: Jwt__Key
+        generateValue: true
+      - key: Jwt__Issuer
+        value: LeanPcos.Api
+      - key: Jwt__Audience
+        value: LeanPcos.Web
+      - key: Jobs__Secret
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # e.g. https://bloomcare.vercel.app,https://bloomcare.pages.dev
+      - key: Storage__Provider
+        value: Cloudinary
+      - key: Cloudinary__CloudName
+        sync: false
+      - key: Cloudinary__ApiKey
+        sync: false
+      - key: Cloudinary__ApiSecret
+        sync: false
+      - key: Google__ClientId
+        sync: false # Optional: enable 1-tap Google Sign-In
