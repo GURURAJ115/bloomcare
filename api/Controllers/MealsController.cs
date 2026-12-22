@@ -31,6 +31,13 @@ public class MealsController(
         return Ok(cards);
     }
 
+    [HttpPost("suggest")]
+    public async Task<ActionResult<MealSuggestionsResponseDto>> Suggest([FromQuery] string intervalTag = "afternoon")
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        return Ok(await geminiAnalysis.SuggestMealsAsync(ownerId, intervalTag));
+    }
+
     [HttpGet("history")]
     public async Task<ActionResult<List<MealLogDto>>> GetHistory([FromQuery] int days = 7)
     {

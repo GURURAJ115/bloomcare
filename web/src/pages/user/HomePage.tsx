@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   Apple,
   Check,
@@ -14,6 +15,7 @@ import {
   Utensils,
 } from 'lucide-react';
 import { Mascot } from '../../components/Mascot';
+import { Avatar } from '../../components/Avatar';
 import { burstConfetti, ProgressBar } from '../../components/UI';
 import { api } from '../../lib/api';
 import type { TodayDashboardDto } from '../../types';
@@ -44,29 +46,65 @@ export function HomePage({
   onToast: (msg: string) => void;
   onGoMeals: () => void;
 }) {
-  const { gamification: g, waterFiber: wf, nutrition: n } = data;
-  const doneCount = data.routineSlots.filter((r) => r.completed).length;
+  // Optimistic local copy so taps feel instant (0 ms) even over Render Free Tier latency
+  const [view, setView] = useState<TodayDashboardDto>(data);
+  useEffect(() => {
+    setView(data);
+  }, [data]);
+
+  const { gamification: g, waterFiber: wf, nutrition: n } = view;
+  const doneCount = view.routineSlots.filter((r) => r.completed).length;
 
   const toggleSlot = async (slotId: number) => {
-    const res = await api.post<{ completed: boolean; xpAwarded: number; message: string }>(
-      `/api/companion/routine/${slotId}/toggle`
-    );
-    if (res.completed) burstConfetti();
-    onToast(res.message);
-    await onRefresh();
+    const prev = view;
+    const target = view.routineSlots.find((s) => s.id === slotId);
+    const nextDone = target ? !target.completed : true;
+    setView({
+      ...view,
+      routineSlots: view.routineSlots.map((s) =>
+        s.id === slotId ? { ...s, completed: nextDone } : s
+      ),
+    });
+    if (nextDone) burstConfetti();
+
+    try {
+      const res = await api.post<{ completed: boolean; xpAwarded: number; message: string }>(
+        `/api/companion/routine/${slotId}/toggle`
+      );
+      onToast(res.message);
+      await onRefresh();
+    } catch {
+      setView(prev);
+      onToast('Sync failed — please try again.');
+    }
   };
 
   const addWater = async (amountMl: number) => {
-    const res = await api.post<{ totalWaterMl: number; xpAwarded: number; message: string }>(
-      '/api/activity/water',
-      { amountMl }
-    );
-    if (res.xpAwarded > 0) burstConfetti();
-    onToast(res.xpAwarded > 0 ? `${res.message} · +${res.xpAwarded} XP` : res.message);
-    await onRefresh();
+    const prev = view;
+    setView({
+      ...view,
+      waterFiber: { ...view.waterFiber, totalWaterMl: view.waterFiber.totalWaterMl + amountMl },
+    });
+    onToast(`+${amountMl} ml logged!`);
+
+    try {
+      const res = await api.post<{ totalWaterMl: number; xpAwarded: number; message: string }>(
+        '/api/activity/water',
+        { amountMl }
+      );
+      if (res.xpAwarded > 0) {
+        burstConfetti();
+        onToast(`${res.message} · +${res.xpAwarded} XP`);
+      }
+      await onRefresh();
+    } catch {
+      setView(prev);
+      onToast('Could not save water — check connection.');
+    }
   };
 
   const toggleFiber = async (field: 'hadPapaya' | 'hadGuava' | 'hadSalad' | 'hadFlaxseed' | 'hadSeeds') => {
+    const prev = view;
     const payload = {
       hadPapaya: wf.hadPapaya,
       hadGuava: wf.hadGuava,
@@ -76,25 +114,52 @@ export function HomePage({
       avoidedDryTriggers: wf.avoidedDryTriggers,
       [field]: !wf[field],
     };
-    const res = await api.put<{ xpAwarded: number }>('/api/activity/fiber', payload);
-    if (res.xpAwarded > 0) {
-      burstConfetti();
-      onToast(`Tummy comfort fiber logged! +${res.xpAwarded} XP`);
+    const nextCount =
+      (payload.hadPapaya ? 1 : 0) +
+      (payload.hadGuava ? 1 : 0) +
+      (payload.hadSalad ? 1 : 0) +
+      (payload.hadFlaxseed ? 1 : 0) +
+      (payload.hadSeeds ? 1 : 0);
+    setView({ ...view, waterFiber: { ...wf, ...payload, fiberChecksDone: nextCount } });
+
+    try {
+      const res = await api.put<{ xpAwarded: number }>('/api/activity/fiber', payload);
+      if (res.xpAwarded > 0) {
+        burstConfetti();
+        onToast(`Tummy comfort fiber logged! +${res.xpAwarded} XP`);
+      }
+      await onRefresh();
+    } catch {
+      setView(prev);
+      onToast('Could not update fiber check.');
     }
-    await onRefresh();
   };
 
   const actMed = async (medId: number, action: 'complete' | 'snooze') => {
-    const res = await api.post<{ message: string; xpAwarded: number }>(
-      `/api/companion/medications/${medId}/action`,
-      { action }
-    );
-    if (action === 'complete') burstConfetti();
-    onToast(res.message);
-    await onRefresh();
+    const prev = view;
+    if (action === 'complete') {
+      setView({
+        ...view,
+        pendingMeds: view.pendingMeds.map((m) =>
+          m.id === medId ? { ...m, completedToday: true } : m
+        ),
+      });
+      burstConfetti();
+    }
+    try {
+      const res = await api.post<{ message: string; xpAwarded: number }>(
+        `/api/companion/medications/${medId}/action`,
+        { action }
+      );
+      onToast(res.message);
+      await onRefresh();
+    } catch {
+      setView(prev);
+      onToast('Could not update reminder.');
+    }
   };
 
-  const activeMeds = data.pendingMeds.filter((m) => !m.completedToday);
+  const activeMeds = view.pendingMeds.filter((m) => !m.completedToday);
 
   return (
     <div className="space-y-4 pb-6">
@@ -131,15 +196,20 @@ export function HomePage({
       </div>
 
       {/* Boyfriend's Comfort Note Banner */}
-      {data.activeComfortNote && (
-        <div className="rounded-3xl border-2 border-terracotta-100 bg-terracotta-50 px-4 py-3.5 shadow-sm">
-          <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-terracotta-600 mb-1">
-            <Heart className="w-3.5 h-3.5 fill-terracotta-500 text-terracotta-500" />
-            <span>{data.activeComfortNote.senderLabel || 'Comfort Note'}</span>
+      {view.activeComfortNote && (
+        <div className="rounded-3xl border-2 border-terracotta-100 bg-terracotta-50 px-4 py-3.5 shadow-sm flex items-start gap-2.5">
+          {view.partnerDisplayName ? (
+            <Avatar name={view.partnerDisplayName} url={view.partnerAvatarUrl} size={34} tone="terra" />
+          ) : null}
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-terracotta-600 mb-0.5">
+              <Heart className="w-3.5 h-3.5 fill-terracotta-500 text-terracotta-500" />
+              <span>{view.activeComfortNote.senderLabel || 'Comfort Note'}</span>
+            </div>
+            <p className="text-sm font-bold text-ink leading-relaxed">
+              “{view.activeComfortNote.message}”
+            </p>
           </div>
-          <p className="text-sm font-bold text-ink leading-relaxed">
-            “{data.activeComfortNote.message}”
-          </p>
         </div>
       )}
 
@@ -307,16 +377,16 @@ export function HomePage({
           <div>
             <h2 className="font-display font-bold text-ink text-lg">Your Daily Path</h2>
             <p className="text-xs font-semibold text-muted">
-              {doneCount} of {data.routineSlots.length} gentle moments checked · Tap any circle!
+              {doneCount} of {view.routineSlots.length} gentle moments checked · Tap any circle!
             </p>
           </div>
           <span className="px-3 py-1 rounded-full bg-sage-100 text-sage-700 font-extrabold text-xs">
-            Maintain 50–52 kg
+            Maintain {view.profile.maintenanceMinKg}–{view.profile.maintenanceMaxKg} kg
           </span>
         </div>
 
         <div className="relative space-y-3">
-          {data.routineSlots.map((slot, idx) => {
+          {view.routineSlots.map((slot, idx) => {
             // Subtle zig-zag offset like Duolingo path
             const offsets = ['ml-0 mr-4', 'ml-4 mr-0', 'ml-2 mr-2', 'ml-6 mr-0', 'ml-0 mr-6', 'ml-4 mr-0', 'ml-1 mr-3', 'ml-0 mr-0'];
             const offsetCls = offsets[idx % offsets.length];

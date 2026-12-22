@@ -4,6 +4,8 @@ import { api } from './lib/api';
 import { AdminShell, type AdminTab, UserShell, type UserTab } from './components/Layout';
 import { ToastBanner } from './components/UI';
 import { AuthPage } from './pages/AuthPage';
+import { OnboardingPage } from './pages/OnboardingPage';
+import { ProfileModal } from './pages/ProfileModal';
 import { HomePage } from './pages/user/HomePage';
 import { MealsPage } from './pages/user/MealsPage';
 import { MovePage } from './pages/user/MovePage';
@@ -12,10 +14,17 @@ import { CarePulsePage } from './pages/admin/CarePulsePage';
 import { CycleIntelPage } from './pages/admin/CycleIntelPage';
 import { ProxyLogPage } from './pages/admin/ProxyLogPage';
 import { MedsPage } from './pages/admin/MedsPage';
+import { PrescriptionsPage } from './pages/admin/PrescriptionsPage';
 import { NotesSettingsPage } from './pages/admin/NotesSettingsPage';
 import type { CarePulseDashboardDto, TodayDashboardDto } from './types';
 
-function UserApp({ onToast }: { onToast: (msg: string) => void }) {
+function UserApp({
+  onToast,
+  onOpenProfile,
+}: {
+  onToast: (msg: string) => void;
+  onOpenProfile: () => void;
+}) {
   const [tab, setTab] = useState<UserTab>('today');
   const [data, setData] = useState<TodayDashboardDto | null>(null);
 
@@ -43,6 +52,7 @@ function UserApp({ onToast }: { onToast: (msg: string) => void }) {
       streak={data.gamification.currentStreak}
       level={data.gamification.level}
       periodMode={data.periodModeActive}
+      onOpenProfile={onOpenProfile}
     >
       {tab === 'today' && (
         <HomePage data={data} onRefresh={load} onToast={onToast} onGoMeals={() => setTab('meals')} />
@@ -54,7 +64,13 @@ function UserApp({ onToast }: { onToast: (msg: string) => void }) {
   );
 }
 
-function AdminApp({ onToast }: { onToast: (msg: string) => void }) {
+function AdminApp({
+  onToast,
+  onOpenProfile,
+}: {
+  onToast: (msg: string) => void;
+  onOpenProfile: () => void;
+}) {
   const [tab, setTab] = useState<AdminTab>('pulse');
   const [data, setData] = useState<CarePulseDashboardDto | null>(null);
 
@@ -80,6 +96,7 @@ function AdminApp({ onToast }: { onToast: (msg: string) => void }) {
       activeTab={tab}
       onTabChange={setTab}
       alertCount={data.alerts.length + data.unreadPeriodSignals.length}
+      onOpenProfile={onOpenProfile}
     >
       {tab === 'pulse' && (
         <CarePulsePage data={data} onRefresh={load} onToast={onToast} onGoCycle={() => setTab('cycle')} />
@@ -87,6 +104,7 @@ function AdminApp({ onToast }: { onToast: (msg: string) => void }) {
       {tab === 'cycle' && <CycleIntelPage onToast={onToast} />}
       {tab === 'proxy' && <ProxyLogPage onRefresh={load} onToast={onToast} />}
       {tab === 'meds' && <MedsPage onRefresh={load} onToast={onToast} />}
+      {tab === 'rx' && <PrescriptionsPage onRefresh={load} onToast={onToast} />}
       {tab === 'notes' && <NotesSettingsPage onToast={onToast} />}
     </AdminShell>
   );
@@ -95,6 +113,8 @@ function AdminApp({ onToast }: { onToast: (msg: string) => void }) {
 function AppRouter() {
   const { user, loading } = useAuth();
   const [toast, setToast] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [editOnboarding, setEditOnboarding] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -109,15 +129,26 @@ function AppRouter() {
     );
   }
 
+  const showOnboarding = user && (editOnboarding || user.onboardingCompleted === false);
+
   return (
     <>
       {!user ? (
         <AuthPage />
+      ) : showOnboarding ? (
+        <OnboardingPage onDone={() => setEditOnboarding(false)} onToast={showToast} />
       ) : user.role === 'CareAdmin' ? (
-        <AdminApp onToast={showToast} />
+        <AdminApp onToast={showToast} onOpenProfile={() => setProfileOpen(true)} />
       ) : (
-        <UserApp onToast={showToast} />
+        <UserApp onToast={showToast} onOpenProfile={() => setProfileOpen(true)} />
       )}
+
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        onToast={showToast}
+        onReopenOnboarding={() => setEditOnboarding(true)}
+      />
       <ToastBanner message={toast} onClose={() => setToast(null)} />
     </>
   );

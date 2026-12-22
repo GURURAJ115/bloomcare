@@ -32,7 +32,7 @@ public class AuthController(
         if (user == null || !BCrypt.Net.BCrypt.Verify(req.Password, user.PasswordHash))
             return Unauthorized(new { message = "Incorrect email or password." });
 
-        return Ok(ToAuthResponse(user));
+        return Ok(await BuildAuthResponseAsync(user));
     }
 
     [HttpPost("register")]
@@ -49,22 +49,23 @@ public class AuthController(
             req.DisplayName,
             email,
             "local",
-            BCrypt.Net.BCrypt.HashPassword(req.Password)
+            BCrypt.Net.BCrypt.HashPassword(req.Password),
+            onboardingCompleted: false
         );
 
-        return Ok(ToAuthResponse(user));
+        return Ok(await BuildAuthResponseAsync(user));
     }
 
     /// <summary>
     /// Seamless Google Account Sign-Up & Sign-In using verified Google ID Token.
-    /// Automatically creates a starter PCOS profile using just name & email on first login.
+    /// Captures name, email, and profile picture automatically on login.
     /// </summary>
     [HttpPost("google")]
     public async Task<ActionResult<AuthResponse>> GoogleSignIn([FromBody] GoogleAuthRequest req)
     {
         var clientId = config["Google:ClientId"];
         if (string.IsNullOrWhiteSpace(clientId))
-            return BadRequest(new { message = "Google Sign-In is not configured yet on the server. Set Google:ClientId in appsettings or environment variables." });
+            return BadRequest(new { message = "Google Sign-In is not configured yet on the server." });
 
         if (string.IsNullOrWhiteSpace(req.IdToken))
             return BadRequest(new { message = "Missing Google ID token." });
@@ -90,33 +91,81 @@ public class AuthController(
                 payload.Name ?? email.Split('@')[0],
                 email,
                 "google",
-                googleSubjectId: payload.Subject
+                googleSubjectId: payload.Subject,
+                avatarUrl: payload.Picture,
+                onboardingCompleted: false
             );
         }
-        else if (string.IsNullOrWhiteSpace(user.GoogleSubjectId))
+        else
         {
-            user.GoogleSubjectId = payload.Subject;
-            user.AuthProvider = "google";
-            await db.SaveChangesAsync();
+            var dirty = false;
+            if (string.IsNullOrWhiteSpace(user.GoogleSubjectId))
+            {
+                user.GoogleSubjectId = payload.Subject;
+                user.AuthProvider = "google";
+                dirty = true;
+            }
+            if (string.IsNullOrWhiteSpace(user.AvatarUrl) && !string.IsNullOrWhiteSpace(payload.Picture))
+            {
+                user.AvatarUrl = payload.Picture;
+                dirty = true;
+            }
+            if (dirty) await db.SaveChangesAsync();
         }
 
-        return Ok(ToAuthResponse(user));
+        return Ok(await BuildAuthResponseAsync(user));
     }
 
     [Authorize]
     [HttpGet("me")]
     public async Task<ActionResult<UserSummaryDto>> Me()
     {
-        var (userId, ownerId, _) = AuthService.GetClaims(User);
+        var (userId, _, _) = AuthService.GetClaims(User);
         var user = await db.Users.FindAsync(userId);
         if (user == null) return Unauthorized();
-        return Ok(new UserSummaryDto(user.Id, user.Email, user.DisplayName, user.Role, ownerId));
+        return Ok(await BuildUserSummaryAsync(user));
     }
 
-    private AuthResponse ToAuthResponse(AppUser user)
+    public async Task<UserSummaryDto> BuildUserSummaryAsync(AppUser user)
+    {
+        var ownerId = user.Role == AppRoles.CareAdmin ? (user.LinkedOwnerUserId ?? user.Id) : user.Id;
+        var profile = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == ownerId);
+
+        string? linkedName = null;
+        string? linkedAvatar = null;
+        string? inviteCode = user.PartnerInviteCode;
+
+        if (user.Role == AppRoles.CareAdmin && user.LinkedOwnerUserId.HasValue)
+        {
+            var owner = await db.Users.FindAsync(user.LinkedOwnerUserId.Value);
+            linkedName = owner?.DisplayName;
+            linkedAvatar = owner?.AvatarUrl;
+            inviteCode = owner?.PartnerInviteCode;
+        }
+        else
+        {
+            var partner = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == user.Id);
+            linkedName = partner?.DisplayName;
+            linkedAvatar = partner?.AvatarUrl;
+        }
+
+        return new UserSummaryDto(
+            user.Id,
+            user.Email,
+            user.DisplayName,
+            user.Role,
+            ownerId,
+            user.AvatarUrl,
+            profile?.OnboardingCompleted ?? true,
+            inviteCode,
+            linkedName,
+            linkedAvatar
+        );
+    }
+
+    private async Task<AuthResponse> BuildAuthResponseAsync(AppUser user)
     {
         var token = authService.CreateToken(user);
-        var ownerId = user.Role == AppRoles.CareAdmin ? (user.LinkedOwnerUserId ?? user.Id) : user.Id;
-        return new AuthResponse(token, new UserSummaryDto(user.Id, user.Email, user.DisplayName, user.Role, ownerId));
+        return new AuthResponse(token, await BuildUserSummaryAsync(user));
     }
 }

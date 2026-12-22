@@ -136,9 +136,14 @@ public class CompanionController(
             if (seeds.Count > 0) comfortNote = seeds[today.DayNumber % seeds.Count];
         }
 
+        var partnerUser = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == ownerId);
+        var senderLabel = comfortNote == null
+            ? null
+            : (comfortNote.IsSystemSeed ? "Daily Note" : $"From {partnerUser?.DisplayName ?? "Your Partner"}");
+
         var noteDto = comfortNote == null ? null : new ComfortNoteDto(
             comfortNote.Id, comfortNote.Message, comfortNote.MoodContext,
-            comfortNote.IsSystemSeed ? "Daily Note" : "From Your Partner",
+            senderLabel,
             comfortNote.CreatedAtUtc
         );
 
@@ -173,7 +178,8 @@ public class CompanionController(
             new ProfileSummaryDto(
                 profile.Age, profile.HeightCm, profile.MaintenanceMinKg, profile.MaintenanceMaxKg,
                 profile.WaterTargetMl, profile.StepTarget, profile.ProteinTargetG, profile.FiberTargetG,
-                profile.LivingContext, profile.GoalSummary
+                profile.LivingContext, profile.GoalSummary,
+                profile.FoodStaples, profile.DislikesOrAllergies, profile.HealthFactors
             ),
             gami,
             noteDto,
@@ -186,7 +192,9 @@ public class CompanionController(
             checkInDto,
             mascotMood,
             mascotMessage,
-            latestDigestDto
+            latestDigestDto,
+            partnerUser?.DisplayName,
+            partnerUser?.AvatarUrl
         ));
     }
 

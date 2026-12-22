@@ -41,6 +41,216 @@ public class GeminiAnalysisService(
         [JsonPropertyName("summaryForPartner")] public string SummaryForPartner { get; set; } = "";
     }
 
+    private sealed class GeminiPrescriptionJson
+    {
+        [JsonPropertyName("dietaryAdvice")] public string DietaryAdvice { get; set; } = "";
+        [JsonPropertyName("medications")] public List<ExtractedMedDraftDto> Medications { get; set; } = new();
+    }
+
+    private sealed class GeminiSuggestionsJson
+    {
+        [JsonPropertyName("summaryNote")] public string SummaryNote { get; set; } = "";
+        [JsonPropertyName("suggestions")] public List<MealSuggestionDto> Suggestions { get; set; } = new();
+    }
+
+    public async Task<(string DietaryAdvice, List<ExtractedMedDraftDto> Meds, string Source)> AnalyzePrescriptionAsync(
+        int ownerUserId,
+        string notes,
+        byte[]? photoBytes,
+        string? photoMimeType)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var cfg = await GetOrCreateConfigAsync(ownerUserId);
+        ResetDailyCounterIfNeeded(cfg, today);
+
+        if (!cfg.IsEnabled || string.IsNullOrWhiteSpace(cfg.EncryptedApiKey) || cfg.CallsToday >= cfg.DailyCallLimit)
+            return ("Saved prescription notes. Enable Gemini AI in Notes & AI to auto-draft medicines from the photo.", new(), "manual");
+
+        var key = keyProtection.TryUnprotect(cfg.EncryptedApiKey);
+        if (string.IsNullOrWhiteSpace(key))
+            return ("Saved prescription notes.", new(), "manual");
+
+        try
+        {
+            var prompt = $$"""
+                You are carefully transcribing a doctor's prescription for human REVIEW (never invent doses or medications that aren't visible or written).
+                Notes entered by user/partner: {{(string.IsNullOrWhiteSpace(notes) ? "(none)" : notes)}}
+
+                Return STRICT JSON matching this schema:
+                {
+                  "dietaryAdvice": "short summary of any food/hydration/lifestyle instructions mentioned, or empty string",
+                  "medications": [
+                    {
+                      "name": "exact medicine/supplement/cream name",
+                      "itemType": "oral" or "topical",
+                      "timeWindow": "morning" or "afternoon" or "evening" or "night",
+                      "scheduledTime": "HH:mm 24h estimate e.g. 09:00 or 21:45",
+                      "instructions": "short dosage/timing instruction"
+                    }
+                  ]
+                }
+                """;
+
+            var parts = new List<object> { new { text = prompt } };
+            if (photoBytes != null && photoBytes.Length > 0)
+            {
+                parts.Add(new
+                {
+                    inline_data = new
+                    {
+                        mime_type = string.IsNullOrWhiteSpace(photoMimeType) ? "image/jpeg" : photoMimeType,
+                        data = Convert.ToBase64String(photoBytes)
+                    }
+                });
+            }
+
+            var payload = new
+            {
+                contents = new[] { new { parts } },
+                generationConfig = new { responseMimeType = "application/json", temperature = 0.2 }
+            };
+
+            var client = httpClientFactory.CreateClient("gemini");
+            var res = await client.PostAsJsonAsync($"{BaseUrl}/{cfg.ModelName}:generateContent?key={Uri.EscapeDataString(key)}", payload);
+            if (!res.IsSuccessStatusCode)
+                return ("Saved prescription. (Could not auto-extract draft — you can add medicines manually.)", new(), "manual");
+
+            cfg.CallsToday += 1;
+            await db.SaveChangesAsync();
+
+            var raw = await ExtractGeminiTextAsync(res);
+            var parsed = string.IsNullOrWhiteSpace(raw) ? null : JsonSerializer.Deserialize<GeminiPrescriptionJson>(raw, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (parsed == null)
+                return ("Saved prescription.", new(), "manual");
+
+            return (parsed.DietaryAdvice ?? "", parsed.Medications ?? new(), "gemini");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Prescription extraction failed");
+            return ("Saved prescription. (Auto-extract unavailable right now.)", new(), "manual");
+        }
+    }
+
+    public async Task<MealSuggestionsResponseDto> SuggestMealsAsync(int ownerUserId, string intervalTag)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        var profile = await db.UserProfiles.FirstAsync(p => p.UserId == ownerUserId);
+        var meals = await db.MealLogs.Where(m => m.OwnerUserId == ownerUserId && m.LogDate == today).ToListAsync();
+        var waterMl = await db.HydrationLogs.Where(h => h.OwnerUserId == ownerUserId && h.LogDate == today).SumAsync(h => h.AmountMl);
+        var latestRx = await db.Prescriptions
+            .Where(p => p.OwnerUserId == ownerUserId && p.DietaryAdvice != "")
+            .OrderByDescending(p => p.PrescriptionDate)
+            .FirstOrDefaultAsync();
+
+        var proteinLeft = Math.Max(0, Math.Round(profile.ProteinTargetG - meals.Sum(m => m.EstimatedProteinG), 1));
+        var fiberLeft = Math.Max(0, Math.Round(profile.FiberTargetG - meals.Sum(m => m.EstimatedFiberG), 1));
+        var label = string.IsNullOrWhiteSpace(intervalTag) ? "next meal" : intervalTag.ToLowerInvariant();
+
+        // Smart rule-based fallback suggestions
+        var fallbackList = new List<MealSuggestionDto>();
+        if (label == "morning")
+        {
+            fallbackList.Add(new("2 Idlis + Thick Sambar + 1–2 Boiled Eggs", "Warm, easy morning protein & gentle fermented gut comfort.", 16, 4, "Add 1 tsp flaxseed powder to sambar!"));
+            fallbackList.Add(new("Upma + Curd + 1 tsp Flaxseed + 4 Soaked Badam", "Steady morning energy without spiking blood sugar.", 10, 5, "Start with a glass of warm water."));
+            fallbackList.Add(new("Dosa + Thick Dal/Sambar + 1 Seed Laddoo", "Cozy PG-friendly breakfast with healthy fats.", 11, 5, "Great if you skip eggs today."));
+        }
+        else if (label == "evening" || label == "snack")
+        {
+            fallbackList.Add(new("Roasted Pumpkin & Sunflower Seeds + Guava/Papaya", "Top fiber & magnesium for office stress and fissure comfort.", 5, 5, "Take a 2-minute breather away from your desk."));
+            fallbackList.Add(new("1 Homemade Seed Laddoo + Warm Water", "Healthy fats, zinc & gentle natural sweetness.", 4, 2.5, "Prevents skipping dinner after heavy meetings."));
+            fallbackList.Add(new("PG Makhana Chaat OR ½ Pack Multigrain Chips + Water", "Satisfies crunch cravings with zero guilt!", 3, 2, "Pair crunchy foods with 1 full glass of water."));
+        }
+        else if (label == "night")
+        {
+            fallbackList.Add(new("2 Whole Wheat Chapatis + Palya + Thick Sambar", "Light, warm, fissure-friendly fiber before sleep.", 12, 8, "Finish your last glass of water by 9:45 PM."));
+            fallbackList.Add(new("1–2 Chapatis + Boiled Egg / Paneer + Soft Veg", "Easy evening protein to protect lean muscle.", 16, 5, "Keep dinner cozy & unhurried."));
+            fallbackList.Add(new("Small Rice + Thick Dal/Sambar + Ripe Papaya", "Gentle digestion when you feel tired after work.", 9, 5, "Soak 5 badam for tomorrow!"));
+        }
+        else
+        {
+            fallbackList.Add(new("Salad → Eggs/Chicken/Sambar → 1–2 Chapati + Palya", "Balances afternoon energy and lowers cravings later.", 20, 7, "Eat salad & protein FIRST!"));
+            fallbackList.Add(new("Curd Bowl + Flaxseed + Thick Sambar + Chapati", "Probiotic gut support & soft fiber for veggie days.", 13, 6, "Sip water 15 min after lunch."));
+            fallbackList.Add(new("1 Bowl Guava/Pomegranate + Lunch Box Protein", "Adds antioxidants & vitamin C for iron absorption.", 10, 6, "Easy office desk combo."));
+        }
+
+        var fallbackResp = new MealSuggestionsResponseDto(
+            label,
+            $"About {proteinLeft}g protein and {fiberLeft}g fiber left to round out your day gently.",
+            "rule_engine",
+            fallbackList
+        );
+
+        var cfg = await GetOrCreateConfigAsync(ownerUserId);
+        ResetDailyCounterIfNeeded(cfg, today);
+        if (!cfg.IsEnabled || string.IsNullOrWhiteSpace(cfg.EncryptedApiKey) || cfg.CallsToday >= cfg.DailyCallLimit)
+            return fallbackResp;
+
+        var key = keyProtection.TryUnprotect(cfg.EncryptedApiKey);
+        if (string.IsNullOrWhiteSpace(key))
+            return fallbackResp;
+
+        try
+        {
+            var prompt = $$"""
+                Suggest 3 practical, comforting {{label}} meal/snack ideas for a woman with PCOS.
+                DO NOT mention losing weight, calorie deficits, or diet shaming.
+
+                Her context: {{profile.LivingContext}}
+                Goals: {{profile.GoalSummary}}
+                Available staples/preferences: {{profile.FoodStaples}}
+                Dislikes/allergies to AVOID: {{(string.IsNullOrWhiteSpace(profile.DislikesOrAllergies) ? "none" : profile.DislikesOrAllergies)}}
+                Health factors: {{profile.HealthFactors}}
+                Latest doctor prescription dietary note: {{(latestRx?.DietaryAdvice ?? "none")}}
+                Already eaten today: {{(meals.Count == 0 ? "nothing logged yet" : string.Join("; ", meals.Select(m => $"{m.IntervalTag}: {m.Description} {m.SelectedFoodNames}")))}}
+                Remaining gentle nourishment today: ~{{proteinLeft}}g protein, ~{{fiberLeft}}g fiber, water so far {{waterMl}} ml / {{profile.WaterTargetMl}} ml.
+
+                Return STRICT JSON:
+                {
+                  "summaryNote": "1 warm sentence on what would feel best right now",
+                  "suggestions": [
+                    {
+                      "title": "short appetizing meal name",
+                      "whyItFits": "1 short line why it suits her gaps & preferences",
+                      "approxProteinG": number,
+                      "approxFiberG": number,
+                      "quickTip": "1 tiny practical tip"
+                    }
+                  ]
+                }
+                """;
+
+            var payload = new
+            {
+                contents = new[] { new { parts = new object[] { new { text = prompt } } } },
+                generationConfig = new { responseMimeType = "application/json", temperature = 0.6 }
+            };
+
+            var client = httpClientFactory.CreateClient("gemini");
+            var res = await client.PostAsJsonAsync($"{BaseUrl}/{cfg.ModelName}:generateContent?key={Uri.EscapeDataString(key)}", payload);
+            if (!res.IsSuccessStatusCode) return fallbackResp;
+
+            cfg.CallsToday += 1;
+            await db.SaveChangesAsync();
+
+            var raw = await ExtractGeminiTextAsync(res);
+            var parsed = string.IsNullOrWhiteSpace(raw) ? null : JsonSerializer.Deserialize<GeminiSuggestionsJson>(raw, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (parsed == null || parsed.Suggestions == null || parsed.Suggestions.Count == 0) return fallbackResp;
+
+            return new MealSuggestionsResponseDto(
+                label,
+                string.IsNullOrWhiteSpace(parsed.SummaryNote) ? fallbackResp.SummaryNote : parsed.SummaryNote,
+                "gemini",
+                parsed.Suggestions.Take(3).ToList()
+            );
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Gemini meal suggestion failed; using smart rule engine.");
+            return fallbackResp;
+        }
+    }
+
     public async Task<UserAiConfig> GetOrCreateConfigAsync(int ownerUserId)
     {
         var cfg = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == ownerUserId);

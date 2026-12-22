@@ -24,6 +24,10 @@ public class AppUser
     public string AuthProvider { get; set; } = "local"; // local | google
     [MaxLength(120)]
     public string? GoogleSubjectId { get; set; }
+    [MaxLength(500)]
+    public string? AvatarUrl { get; set; }
+    [MaxLength(12)]
+    public string? PartnerInviteCode { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
     public UserProfile? Profile { get; set; }
@@ -50,6 +54,13 @@ public class UserProfile
     public bool PeriodModeActive { get; set; }
     public DateOnly? PeriodModeStartedOn { get; set; }
     public bool ShareActivityWithPartner { get; set; } = true;
+    public bool OnboardingCompleted { get; set; } = true; // default true for seeded demo user
+    [MaxLength(300)]
+    public string FoodStaples { get; set; } = "Eggs, chicken, sambar, palya, idli/dosa, chapati, seed laddoo, flaxseed, papaya, guava";
+    [MaxLength(200)]
+    public string DislikesOrAllergies { get; set; } = "";
+    [MaxLength(260)]
+    public string HealthFactors { get; set; } = "Lean PCOS, anal fissure (needs steady hydration & soft soluble fiber)";
 }
 
 public class RoutineSlotTemplate
@@ -422,5 +433,27 @@ public class PushSubscriptionRecord
     public string P256dh { get; set; } = string.Empty;
     [MaxLength(200)]
     public string Auth { get; set; } = string.Empty;
+    public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+public class PrescriptionRecord
+{
+    public int Id { get; set; }
+    public int OwnerUserId { get; set; }
+    public int UploadedByUserId { get; set; }
+    [MaxLength(140)]
+    public string DoctorName { get; set; } = string.Empty;
+    public DateOnly PrescriptionDate { get; set; }
+    [MaxLength(500)]
+    public string? FileUrl { get; set; }
+    [MaxLength(1000)]
+    public string Notes { get; set; } = string.Empty;
+    [MaxLength(800)]
+    public string DietaryAdvice { get; set; } = string.Empty;
+    /// <summary>JSON array of { name, itemType, timeWindow, scheduledTime, instructions }</summary>
+    public string ExtractedMedsJson { get; set; } = "[]";
+    [MaxLength(30)]
+    public string AnalysisSource { get; set; } = "manual"; // manual | gemini
+    public bool MedsImported { get; set; }
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

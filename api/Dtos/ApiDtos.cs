@@ -5,7 +5,75 @@ public record RegisterRequest(string DisplayName, string Email, string Password)
 public record GoogleAuthRequest(string IdToken);
 public record AuthConfigDto(bool GoogleEnabled, string? GoogleClientId);
 public record AuthResponse(string Token, UserSummaryDto User);
-public record UserSummaryDto(int Id, string Email, string DisplayName, string Role, int OwnerUserId);
+public record UserSummaryDto(
+    int Id,
+    string Email,
+    string DisplayName,
+    string Role,
+    int OwnerUserId,
+    string? AvatarUrl = null,
+    bool OnboardingCompleted = true,
+    string? PartnerInviteCode = null,
+    string? LinkedPartnerName = null,
+    string? LinkedPartnerAvatarUrl = null
+);
+
+public record UpdateProfileNameRequest(string DisplayName);
+
+public record CompleteOnboardingRequest(
+    string SetupRole, // "self" | "partner_link" | "partner_create"
+    string? PartnerInviteCode,
+    string? HerName,
+    int Age,
+    double HeightCm,
+    double MaintenanceMinKg,
+    double MaintenanceMaxKg,
+    int WaterTargetMl,
+    int StepTarget,
+    int ProteinTargetG,
+    int FiberTargetG,
+    string LivingContext,
+    string GoalSummary,
+    string FoodStaples,
+    string DislikesOrAllergies,
+    string HealthFactors
+);
+
+public record ExtractedMedDraftDto(
+    string Name,
+    string ItemType,
+    string TimeWindow,
+    string ScheduledTime,
+    string Instructions
+);
+
+public record PrescriptionDto(
+    int Id,
+    string DoctorName,
+    string PrescriptionDate,
+    string? FileUrl,
+    string Notes,
+    string DietaryAdvice,
+    List<ExtractedMedDraftDto> ExtractedMeds,
+    string AnalysisSource,
+    bool MedsImported,
+    DateTime CreatedAtUtc
+);
+
+public record MealSuggestionDto(
+    string Title,
+    string WhyItFits,
+    double ApproxProteinG,
+    double ApproxFiberG,
+    string QuickTip
+);
+
+public record MealSuggestionsResponseDto(
+    string IntervalLabel,
+    string SummaryNote,
+    string Source,
+    List<MealSuggestionDto> Suggestions
+);
 
 public record TodayDashboardDto(
     string Date,
@@ -23,7 +91,9 @@ public record TodayDashboardDto(
     DailyCheckInDto? CheckIn,
     string MascotMood,
     string MascotMessage,
-    DailyDigestDto? LatestDigest
+    DailyDigestDto? LatestDigest,
+    string? PartnerDisplayName = null,
+    string? PartnerAvatarUrl = null
 );
 
 public record DailyDigestDto(
@@ -61,7 +131,10 @@ public record ProfileSummaryDto(
     int ProteinTargetG,
     int FiberTargetG,
     string LivingContext,
-    string GoalSummary
+    string GoalSummary,
+    string FoodStaples = "",
+    string DislikesOrAllergies = "",
+    string HealthFactors = ""
 );
 
 public record GamificationDto(

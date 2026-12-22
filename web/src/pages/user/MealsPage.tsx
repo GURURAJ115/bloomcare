@@ -7,6 +7,7 @@ import type {
   CreateMealResultDto,
   FoodCatalogItem,
   MealLogDto,
+  MealSuggestionsResponseDto,
   TodayDashboardDto,
 } from '../../types';
 
@@ -32,6 +33,18 @@ export function MealsPage({
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [suggestions, setSuggestions] = useState<MealSuggestionsResponseDto | null>(null);
+  const [loadingSuggest, setLoadingSuggest] = useState(false);
+
+  const askSuggestions = async () => {
+    setLoadingSuggest(true);
+    try {
+      const res = await api.post<MealSuggestionsResponseDto>(`/api/meals/suggest?intervalTag=${encodeURIComponent(intervalTag)}`);
+      setSuggestions(res);
+    } finally {
+      setLoadingSuggest(false);
+    }
+  };
 
   const loadMeta = async () => {
     const [cat, crv, hist] = await Promise.all([
@@ -153,8 +166,39 @@ export function MealsPage({
               </div>
             </div>
             <p className="text-[11px] font-semibold text-muted">
-              No calorie counting here — just gentle fuel to maintain 50–52 kg & steady mood!
+              No calorie counting here — just gentle fuel to maintain {data.profile.maintenanceMinKg}–{data.profile.maintenanceMaxKg} kg & steady mood!
             </p>
+            <button
+              type="button"
+              disabled={loadingSuggest}
+              onClick={askSuggestions}
+              className="btn-duo-amber w-full text-xs py-2"
+            >
+              <Sparkles className="w-4 h-4" />
+              {loadingSuggest ? 'Finding gentle ideas...' : `What should I eat for ${intervalTag}?`}
+            </button>
+            {suggestions && (
+              <div className="space-y-2 pt-1 animate-pop-in">
+                <div className="text-[11px] font-bold text-sage-700 bg-sage-50 rounded-xl px-3 py-1.5 flex justify-between gap-2">
+                  <span>{suggestions.summaryNote}</span>
+                  <span className="shrink-0 uppercase text-[10px]">
+                    {suggestions.source === 'gemini' ? 'Gemini ✨' : 'Smart Picks'}
+                  </span>
+                </div>
+                {suggestions.suggestions.map((s, i) => (
+                  <div key={i} className="bg-cream rounded-2xl p-3 border border-[#EDE4D8] space-y-1">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-display font-bold text-xs text-ink">{s.title}</span>
+                      <span className="text-[10px] font-extrabold text-terracotta-600 shrink-0">
+                        ~{s.approxProteinG}g P · ~{s.approxFiberG}g F
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-semibold text-muted">{s.whyItFits}</p>
+                    <p className="text-[11px] font-bold text-sage-700">💡 {s.quickTip}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Upload & Log Form */}

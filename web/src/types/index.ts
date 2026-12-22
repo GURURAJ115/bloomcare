@@ -6,6 +6,47 @@ export interface UserSummary {
   displayName: string;
   role: UserRole;
   ownerUserId: number;
+  avatarUrl?: string | null;
+  onboardingCompleted?: boolean;
+  partnerInviteCode?: string | null;
+  linkedPartnerName?: string | null;
+  linkedPartnerAvatarUrl?: string | null;
+}
+
+export interface ExtractedMedDraftDto {
+  name: string;
+  itemType: 'oral' | 'topical' | string;
+  timeWindow: string;
+  scheduledTime: string;
+  instructions: string;
+}
+
+export interface PrescriptionDto {
+  id: number;
+  doctorName: string;
+  prescriptionDate: string;
+  fileUrl?: string | null;
+  notes: string;
+  dietaryAdvice: string;
+  extractedMeds: ExtractedMedDraftDto[];
+  analysisSource: string;
+  medsImported: boolean;
+  createdAtUtc: string;
+}
+
+export interface MealSuggestionDto {
+  title: string;
+  whyItFits: string;
+  approxProteinG: number;
+  approxFiberG: number;
+  quickTip: string;
+}
+
+export interface MealSuggestionsResponseDto {
+  intervalLabel: string;
+  summaryNote: string;
+  source: string;
+  suggestions: MealSuggestionDto[];
 }
 
 export interface AuthResponse {
@@ -24,6 +65,9 @@ export interface ProfileSummary {
   fiberTargetG: number;
   livingContext: string;
   goalSummary: string;
+  foodStaples?: string;
+  dislikesOrAllergies?: string;
+  healthFactors?: string;
 }
 
 export interface BadgeDto {
@@ -166,6 +210,8 @@ export interface TodayDashboardDto {
   mascotMood: string;
   mascotMessage: string;
   latestDigest?: DailyDigestDto | null;
+  partnerDisplayName?: string | null;
+  partnerAvatarUrl?: string | null;
 }
 
 export interface FoodCatalogItem {

@@ -15,7 +15,9 @@ public class UserProvisioningService(AppDbContext db)
         string email,
         string authProvider,
         string? passwordHash = null,
-        string? googleSubjectId = null)
+        string? googleSubjectId = null,
+        string? avatarUrl = null,
+        bool onboardingCompleted = false)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
         var user = new AppUser
@@ -25,6 +27,8 @@ public class UserProvisioningService(AppDbContext db)
             Role = AppRoles.User,
             AuthProvider = authProvider,
             GoogleSubjectId = googleSubjectId,
+            AvatarUrl = avatarUrl,
+            PartnerInviteCode = SchemaUpgradeService.GenerateInviteCode(),
             PasswordHash = passwordHash ?? BCrypt.Net.BCrypt.HashPassword(Guid.NewGuid().ToString("N"))
         };
         db.Users.Add(user);
@@ -42,7 +46,8 @@ public class UserProvisioningService(AppDbContext db)
             ProteinTargetG = 55,
             FiberTargetG = 25,
             LivingContext = "Everyday Work / PG Routine",
-            GoalSummary = "Steady nourishment, calm cortisol, gentle strength & hydration."
+            GoalSummary = "Steady nourishment, calm cortisol, gentle strength & hydration.",
+            OnboardingCompleted = onboardingCompleted
         });
 
         db.GamificationStates.Add(new GamificationState

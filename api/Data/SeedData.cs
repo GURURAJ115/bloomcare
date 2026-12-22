@@ -9,6 +9,7 @@ public static class SeedData
     public static async Task InitializeAsync(AppDbContext db)
     {
         await db.Database.EnsureCreatedAsync();
+        await Services.SchemaUpgradeService.EnsurePhase4SchemaAsync(db);
 
         // Auto-upgrade any legacy deprecated gemini-2.5-flash configs on deploy
         var legacyAi = await db.UserAiConfigs

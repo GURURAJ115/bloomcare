@@ -29,6 +29,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<DailyDigest> DailyDigests => Set<DailyDigest>();
     public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
     public DbSet<PushSubscriptionRecord> PushSubscriptions => Set<PushSubscriptionRecord>();
+    public DbSet<PrescriptionRecord> Prescriptions => Set<PrescriptionRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

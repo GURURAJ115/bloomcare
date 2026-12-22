@@ -8,6 +8,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<UserSummary>;
   register: (displayName: string, email: string, password: string) => Promise<UserSummary>;
   loginWithGoogle: (idToken: string) => Promise<UserSummary>;
+  applyAuth: (res: AuthResponse) => UserSummary;
+  refreshMe: () => Promise<void>;
   logout: () => void;
 }
 
@@ -17,15 +19,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const refreshMe = async () => {
+    const u = await api.get<UserSummary>('/api/auth/me');
+    setUser(u);
+  };
+
   useEffect(() => {
     const token = localStorage.getItem(TOKEN_KEY);
     if (!token) {
       setLoading(false);
       return;
     }
-    api
-      .get<UserSummary>('/api/auth/me')
-      .then((u) => setUser(u))
+    refreshMe()
       .catch(() => {
         localStorage.removeItem(TOKEN_KEY);
         setUser(null);
@@ -33,20 +38,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
-  const persistAuth = (res: AuthResponse) => {
+  const applyAuth = (res: AuthResponse) => {
     localStorage.setItem(TOKEN_KEY, res.token);
     setUser(res.user);
     return res.user;
   };
 
   const login = async (email: string, password: string) =>
-    persistAuth(await api.post<AuthResponse>('/api/auth/login', { email, password }));
+    applyAuth(await api.post<AuthResponse>('/api/auth/login', { email, password }));
 
   const register = async (displayName: string, email: string, password: string) =>
-    persistAuth(await api.post<AuthResponse>('/api/auth/register', { displayName, email, password }));
+    applyAuth(await api.post<AuthResponse>('/api/auth/register', { displayName, email, password }));
 
   const loginWithGoogle = async (idToken: string) =>
-    persistAuth(await api.post<AuthResponse>('/api/auth/google', { idToken }));
+    applyAuth(await api.post<AuthResponse>('/api/auth/google', { idToken }));
 
   const logout = () => {
     localStorage.removeItem(TOKEN_KEY);
@@ -54,7 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, applyAuth, refreshMe, logout }}>
       {children}
     </AuthContext.Provider>
   );
