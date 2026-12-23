@@ -38,6 +38,21 @@ function UserApp({
 
   useEffect(() => {
     load();
+    // Auto-sync when she returns to the tab/app (instant fresh Comfort Notes, meds & proxy meals)
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    // Gentle 30s background poll ONLY while the tab is visible (pauses when phone is locked)
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 30_000);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(poll);
+    };
   }, [load]);
 
   if (!data) {
@@ -86,6 +101,21 @@ function AdminApp({
 
   useEffect(() => {
     load();
+    // Auto-sync when she returns to the tab/app (instant fresh Comfort Notes, meds & proxy meals)
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    // Gentle 30s background poll ONLY while the tab is visible (pauses when phone is locked)
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') load();
+    }, 30_000);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(poll);
+    };
   }, [load]);
 
   if (!data) {
