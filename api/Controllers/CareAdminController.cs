@@ -1,9 +1,11 @@
 using LeanPcos.Api.Data;
 using LeanPcos.Api.Dtos;
+using LeanPcos.Api.Hubs;
 using LeanPcos.Api.Models;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace LeanPcos.Api.Controllers;
@@ -23,7 +25,8 @@ public class CareAdminController(
     CycleIntelligenceService cycleIntel,
     KeyProtectionService keyProtection,
     GeminiAnalysisService geminiAnalysis,
-    DoctorReportPdfService doctorPdf) : ControllerBase
+    DoctorReportPdfService doctorPdf,
+    IHubContext<ChatHub> hub) : ControllerBase
 {
     [HttpGet("dashboard")]
     public async Task<ActionResult<CarePulseDashboardDto>> GetDashboard()
@@ -149,6 +152,29 @@ public class CareAdminController(
         return Ok(await cycleIntel.GetIntelligenceAsync(ownerId, DateOnly.FromDateTime(DateTime.Now)));
     }
 
+    [HttpPut("cycle/{id:int}")]
+    public async Task<ActionResult<BoyfriendCycleIntelligenceDto>> UpdateCycleRecord(int id, [FromBody] UpdateCycleRecordRequest req)
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var rec = await db.PartnerCycleRecords.FirstOrDefaultAsync(r => r.Id == id && r.OwnerUserId == ownerId);
+        if (rec == null) return NotFound();
+
+        if (!DateOnly.TryParse(req.PeriodStartDate, out var startDate))
+            return BadRequest(new { message = "Invalid period start date." });
+
+        rec.PeriodStartDate = startDate;
+        rec.PeriodEndDate = !string.IsNullOrWhiteSpace(req.PeriodEndDate) && DateOnly.TryParse(req.PeriodEndDate, out var parsedEnd)
+            ? parsedEnd
+            : startDate.AddDays(Math.Clamp(req.EstimatedFlowDays, 2, 12) - 1);
+        rec.EstimatedFlowDays = Math.Clamp(req.EstimatedFlowDays, 2, 12);
+        rec.IsApproximateDate = req.IsApproximateDate;
+        rec.WasDelayed = req.WasDelayed;
+        rec.Notes = req.Notes?.Trim();
+
+        await db.SaveChangesAsync();
+        return Ok(await cycleIntel.GetIntelligenceAsync(ownerId, DateOnly.FromDateTime(DateTime.Now)));
+    }
+
     [HttpDelete("cycle/{id:int}")]
     public async Task<IActionResult> DeleteCycleRecord(int id)
     {
@@ -229,6 +255,37 @@ public class CareAdminController(
         item.IsActive = req.IsActive;
         await db.SaveChangesAsync();
         return Ok(item);
+    }
+
+    [HttpPost("medications/{id:int}/remind-chat")]
+    public async Task<ActionResult<ChatMessageDto>> SendMedReminderInChat(int id)
+    {
+        var (partnerUserId, ownerId, _) = AuthService.GetClaims(User);
+        var med = await db.Medications.FirstOrDefaultAsync(m => m.Id == id && m.OwnerUserId == ownerId);
+        if (med == null) return NotFound();
+
+        var sender = await db.Users.FindAsync(partnerUserId);
+        var verb = med.ItemType == "topical" ? "apply" : "take";
+        var note = string.IsNullOrWhiteSpace(med.Instructions) ? "" : $" ({med.Instructions})";
+        var text = $"Hey love, gentle reminder to {verb} your {med.Name}{note} 💛";
+
+        var msg = new ChatMessage
+        {
+            OwnerUserId = ownerId,
+            SenderUserId = partnerUserId,
+            Body = text.Length > 1000 ? text[..1000] : text,
+            IsRead = false,
+            SentAtUtc = DateTime.UtcNow
+        };
+        db.ChatMessages.Add(msg);
+        await db.SaveChangesAsync();
+
+        var dto = new ChatMessageDto(
+            msg.Id, msg.SenderUserId, sender?.DisplayName ?? "Partner", sender?.AvatarUrl,
+            msg.Body, msg.IsRead, msg.SentAtUtc
+        );
+        await hub.Clients.Group(ChatHub.GroupName(ownerId)).SendAsync("ReceiveMessage", dto);
+        return Ok(dto);
     }
 
     [HttpDelete("medications/{id:int}")]

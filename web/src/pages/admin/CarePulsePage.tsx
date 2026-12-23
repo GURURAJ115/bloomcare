@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CheckCircle2, Droplets, Footprints, Heart, Pill, Utensils } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, Droplets, Footprints, Heart, MessageCircle, Pill, Utensils } from 'lucide-react';
 import { api, resolvePhotoUrl } from '../../lib/api';
 import { ProgressBar } from '../../components/UI';
 import type { CarePulseDashboardDto } from '../../types';
@@ -18,6 +18,11 @@ export function CarePulsePage({
     await api.post(`/api/admin/period-signals/${id}/ack`);
     onToast('Signal acknowledged.');
     await onRefresh();
+  };
+
+  const remindInChat = async (medId: number, medName: string) => {
+    await api.post(`/api/admin/medications/${medId}/remind-chat`);
+    onToast(`Sent gentle reminder for ${medName} in chat! 💬`);
   };
 
   return (
@@ -193,17 +198,28 @@ export function CarePulsePage({
                     {m.remainingDays != null ? ` · ${m.remainingDays}d left` : ''}
                   </div>
                 </div>
-                <span
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
-                    m.completedToday
-                      ? 'bg-sage-100 text-sage-700'
-                      : m.partnerAlertDue
-                      ? 'bg-blush-100 text-blush-600'
-                      : 'bg-amberwarm-100 text-amberwarm-600'
-                  }`}
-                >
-                  {m.completedToday ? 'Done ✓' : m.partnerAlertDue ? 'Remind her' : 'Upcoming'}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {!m.completedToday && (
+                    <button
+                      onClick={() => remindInChat(m.id, m.name)}
+                      title="Send reminder right into her chat window"
+                      className="btn-duo-soft text-[10px] py-1 px-2"
+                    >
+                      <MessageCircle className="w-3 h-3" /> Chat
+                    </button>
+                  )}
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold ${
+                      m.completedToday
+                        ? 'bg-sage-100 text-sage-700'
+                        : m.partnerAlertDue
+                        ? 'bg-blush-100 text-blush-600'
+                        : 'bg-amberwarm-100 text-amberwarm-600'
+                    }`}
+                  >
+                    {m.completedToday ? 'Done ✓' : m.partnerAlertDue ? 'Remind her' : 'Upcoming'}
+                  </span>
+                </div>
               </div>
             ))}
           </div>

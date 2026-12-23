@@ -319,6 +319,15 @@ public record CreateCycleRecordRequest(
     bool ActivateHerPeriodMode
 );
 
+public record UpdateCycleRecordRequest(
+    string PeriodStartDate,
+    string? PeriodEndDate,
+    int EstimatedFlowDays,
+    bool IsApproximateDate,
+    bool WasDelayed,
+    string? Notes
+);
+
 public record CycleRecordDto(
     int Id,
     string PeriodStartDate,

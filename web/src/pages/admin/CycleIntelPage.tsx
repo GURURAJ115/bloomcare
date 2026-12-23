@@ -1,14 +1,57 @@
-import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarHeart, FileDown, Lock, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CalendarHeart, Edit3, FileDown, Lock, Plus, Trash2, X } from 'lucide-react';
 import { api, TOKEN_KEY } from '../../lib/api';
-import type { BoyfriendCycleIntelligenceDto } from '../../types';
+import type { BoyfriendCycleIntelligenceDto, CycleRecordDto, DayPhaseForecastDto } from '../../types';
 
-/**
- * Strictly Boyfriend / CareAdmin-only Cycle Intelligence page.
- * API route /api/admin/cycle is enforced with [Authorize(Roles = "CareAdmin")].
- */
+interface GroupedPhaseCard {
+  phaseName: string;
+  startDate: string;
+  endDate: string;
+  startDay: number;
+  endDay: number;
+  moodExpectation: string;
+  careTip: string;
+  isOvulationWindow: boolean;
+  isPeriodWindow: boolean;
+  isPrePeriodDipWindow: boolean;
+  includesToday: boolean;
+}
+
+function groupForecastByPhase(days: DayPhaseForecastDto[], todayDate: string): GroupedPhaseCard[] {
+  const groups: GroupedPhaseCard[] = [];
+  for (const d of days) {
+    const last = groups[groups.length - 1];
+    if (last && last.phaseName === d.phaseName) {
+      last.endDate = d.date;
+      last.endDay = d.cycleDay;
+      if (d.date === todayDate) last.includesToday = true;
+    } else {
+      groups.push({
+        phaseName: d.phaseName,
+        startDate: d.date,
+        endDate: d.date,
+        startDay: d.cycleDay,
+        endDay: d.cycleDay,
+        moodExpectation: d.moodExpectation,
+        careTip: d.careTip,
+        isOvulationWindow: d.isOvulationWindow,
+        isPeriodWindow: d.isPeriodWindow,
+        isPrePeriodDipWindow: d.isPrePeriodDipWindow,
+        includesToday: d.date === todayDate,
+      });
+    }
+  }
+  return groups;
+}
+
+function fmtShort(iso: string) {
+  const d = new Date(iso + 'T00:00:00');
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
 export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) {
   const [data, setData] = useState<BoyfriendCycleIntelligenceDto | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [flowDays, setFlowDays] = useState(7);
@@ -26,34 +69,86 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
     load();
   }, []);
 
-  const addCycle = async (e: React.FormEvent) => {
+  const groupedPhases = useMemo(
+    () => (data ? groupForecastByPhase(data.upcomingDays, data.todayDate) : []),
+    [data]
+  );
+
+  const resetForm = () => {
+    setEditingId(null);
+    setStartDate('');
+    setEndDate('');
+    setFlowDays(7);
+    setApprox(false);
+    setDelayed(false);
+    setActivateCozy(false);
+    setNotes('');
+  };
+
+  const beginEdit = (rec: CycleRecordDto) => {
+    setEditingId(rec.id);
+    setStartDate(rec.periodStartDate);
+    setEndDate(rec.periodEndDate || '');
+    setFlowDays(rec.estimatedFlowDays);
+    setApprox(rec.isApproximateDate);
+    setDelayed(rec.wasDelayed);
+    setNotes(rec.notes || '');
+    setActivateCozy(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const submitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!startDate) return;
     try {
-      const updated = await api.post<BoyfriendCycleIntelligenceDto>('/api/admin/cycle', {
-        periodStartDate: startDate,
-        periodEndDate: endDate || null,
-        estimatedFlowDays: flowDays,
-        isApproximateDate: approx,
-        wasDelayed: delayed,
-        notes,
-        activateHerPeriodMode: activateCozy,
-      });
+      let updated: BoyfriendCycleIntelligenceDto;
+      if (editingId != null) {
+        updated = await api.put<BoyfriendCycleIntelligenceDto>(`/api/admin/cycle/${editingId}`, {
+          periodStartDate: startDate,
+          periodEndDate: endDate || null,
+          estimatedFlowDays: flowDays,
+          isApproximateDate: approx,
+          wasDelayed: delayed,
+          notes,
+        });
+        onToast('Period record updated & predictions refreshed!');
+      } else {
+        updated = await api.post<BoyfriendCycleIntelligenceDto>('/api/admin/cycle', {
+          periodStartDate: startDate,
+          periodEndDate: endDate || null,
+          estimatedFlowDays: flowDays,
+          isApproximateDate: approx,
+          wasDelayed: delayed,
+          notes,
+          activateHerPeriodMode: activateCozy,
+        });
+        onToast('Period record logged & phase estimates refreshed.');
+      }
       setData(updated);
-      setStartDate('');
-      setEndDate('');
-      setNotes('');
-      setApprox(false);
-      setDelayed(false);
-      setActivateCozy(false);
-      onToast('Period record logged & phase estimates refreshed.');
+      resetForm();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to log period');
+      onToast(err instanceof Error ? err.message : 'Failed to save period record');
     }
+  };
+
+  const markLatestDelayed = async () => {
+    const latest = data?.history[0];
+    if (!latest) return;
+    const updated = await api.put<BoyfriendCycleIntelligenceDto>(`/api/admin/cycle/${latest.id}`, {
+      periodStartDate: latest.periodStartDate,
+      periodEndDate: latest.periodEndDate || null,
+      estimatedFlowDays: latest.estimatedFlowDays,
+      isApproximateDate: latest.isApproximateDate,
+      wasDelayed: true,
+      notes: latest.notes ? `${latest.notes} (next cycle marked delayed)` : 'Next cycle marked delayed',
+    });
+    setData(updated);
+    onToast('Marked as delayed — keep offering gentle warmth & zero stress!');
   };
 
   const deleteRecord = async (id: number) => {
     await api.delete(`/api/admin/cycle/${id}`);
+    if (editingId === id) resetForm();
     await load();
     onToast('Cycle record removed.');
   };
@@ -108,10 +203,10 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
             </h1>
             <p className="text-sm font-semibold text-muted mt-0.5">{data.currentPhaseSummary}</p>
           </div>
-          {data.cycleLooksIrregular && (
-            <span className="px-3 py-1 rounded-full bg-blush-100 text-blush-600 font-extrabold text-xs">
-              PCOS delayed/irregular watch
-            </span>
+          {data.currentCycleDay && data.currentCycleDay >= data.averageCycleLengthDays - 2 && (
+            <button onClick={markLatestDelayed} className="btn-duo-soft text-xs py-2 px-3">
+              Not started yet? Mark delayed
+            </button>
           )}
         </div>
 
@@ -147,13 +242,65 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
         </div>
       </div>
 
-      {/* Log New Monthly Period + History */}
+      {/* Grouped Upcoming Phase Windows (NO repetitive daily cards!) */}
+      <div className="duo-card p-4 space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="font-display font-bold text-ink text-base">Upcoming Phase Windows (Grouped)</h2>
+          <span className="text-[11px] font-bold text-muted">Active window highlighted automatically</span>
+        </div>
+        <div className="grid md:grid-cols-2 gap-3">
+          {groupedPhases.map((g, idx) => (
+            <div
+              key={`${g.phaseName}-${idx}`}
+              className={`rounded-2xl p-4 border-2 space-y-1.5 transition-all ${
+                g.includesToday
+                  ? 'border-sage-500 bg-sage-50 shadow-sm'
+                  : g.isPeriodWindow
+                  ? 'bg-blush-50 border-blush-100'
+                  : g.isOvulationWindow
+                  ? 'bg-sage-50/70 border-sage-200'
+                  : g.isPrePeriodDipWindow
+                  ? 'bg-amberwarm-50 border-amberwarm-100'
+                  : 'bg-cream border-[#EDE4D8]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-extrabold text-ink">
+                  {fmtShort(g.startDate)} {g.endDate !== g.startDate ? `– ${fmtShort(g.endDate)}` : ''}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-extrabold text-terracotta-600">
+                    Day{g.endDay !== g.startDay ? `s ${g.startDay}–${g.endDay}` : ` ${g.startDay}`}
+                  </span>
+                  {g.includesToday && (
+                    <span className="px-2 py-0.5 rounded-full bg-sage-500 text-white text-[10px] font-extrabold">
+                      Current
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="font-display font-bold text-base text-ink">{g.phaseName}</div>
+              <p className="text-xs font-semibold text-muted">{g.moodExpectation}</p>
+              <p className="text-xs font-bold text-sage-700 pt-0.5">💛 {g.careTip}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Add / Edit Monthly Period + History */}
       <div className="grid md:grid-cols-2 gap-4">
-        <form onSubmit={addCycle} className="duo-card p-4 space-y-3">
-          <h2 className="font-display font-bold text-ink text-base flex items-center gap-1.5">
-            <Plus className="w-4 h-4 text-terracotta-500" />
-            Log Monthly Period (Day 1)
-          </h2>
+        <form onSubmit={submitForm} className="duo-card p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display font-bold text-ink text-base flex items-center gap-1.5">
+              {editingId ? <Edit3 className="w-4 h-4 text-terracotta-500" /> : <Plus className="w-4 h-4 text-terracotta-500" />}
+              {editingId ? 'Edit Period Record' : 'Log Monthly Period (Day 1)'}
+            </h2>
+            {editingId && (
+              <button type="button" onClick={resetForm} className="text-xs font-bold text-muted flex items-center gap-1 hover:text-ink">
+                <X className="w-3.5 h-3.5" /> Cancel
+              </button>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
@@ -198,22 +345,24 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
               <input type="checkbox" checked={delayed} onChange={(e) => setDelayed(e.target.checked)} />
               Felt delayed
             </label>
-            <label className="flex items-center gap-1.5 bg-blush-50 px-3 py-1.5 rounded-xl border border-blush-100 cursor-pointer">
-              <input type="checkbox" checked={activateCozy} onChange={(e) => setActivateCozy(e.target.checked)} />
-              Turn on her Cozy Period Mode
-            </label>
+            {!editingId && (
+              <label className="flex items-center gap-1.5 bg-blush-50 px-3 py-1.5 rounded-xl border border-blush-100 cursor-pointer">
+                <input type="checkbox" checked={activateCozy} onChange={(e) => setActivateCozy(e.target.checked)} />
+                Turn on her Cozy Period Mode
+              </label>
+            )}
           </div>
 
           <textarea
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Optional note (e.g., pain-free, light flow, pre-period mood dip)"
+            placeholder="Optional note (e.g., started at night, pain-free, light flow)"
             className="w-full rounded-2xl border-2 border-[#E4DACB] bg-cream px-3 py-2 text-sm font-semibold"
           />
 
           <button type="submit" className="btn-duo-terra w-full py-2.5 text-sm">
-            Save Period Record
+            {editingId ? 'Save Changes' : 'Save Period Record'}
           </button>
         </form>
 
@@ -245,41 +394,25 @@ export function CycleIntelPage({ onToast }: { onToast: (msg: string) => void }) 
                   </div>
                   {rec.notes && <div className="text-[11px] font-semibold text-ink/80 mt-0.5">{rec.notes}</div>}
                 </div>
-                <button onClick={() => deleteRecord(rec.id)} className="text-muted hover:text-blush-600 p-1 h-fit">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-start gap-1">
+                  <button
+                    onClick={() => beginEdit(rec)}
+                    title="Edit date or note"
+                    className="text-muted hover:text-sage-600 p-1"
+                  >
+                    <Edit3 className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => deleteRecord(rec.id)}
+                    title="Delete record"
+                    className="text-muted hover:text-blush-600 p-1"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* 14-Day Day-by-Day Phase & Mood Forecast */}
-      <div className="duo-card p-4 space-y-3">
-        <h2 className="font-display font-bold text-ink text-base">Next 14 Days — Phase & Mood Guide</h2>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {data.upcomingDays.map((day) => (
-            <div
-              key={day.date}
-              className={`rounded-2xl p-3 border-2 text-xs space-y-1 ${
-                day.isPeriodWindow
-                  ? 'bg-blush-50 border-blush-100'
-                  : day.isOvulationWindow
-                  ? 'bg-sage-50 border-sage-200'
-                  : day.isPrePeriodDipWindow
-                  ? 'bg-amberwarm-50 border-amberwarm-100'
-                  : 'bg-cream border-[#EDE4D8]'
-              }`}
-            >
-              <div className="flex justify-between font-extrabold">
-                <span className="text-ink">{day.date}</span>
-                <span className="text-terracotta-600">Day {day.cycleDay}</span>
-              </div>
-              <div className="font-display font-bold text-sm text-ink">{day.phaseName}</div>
-              <div className="font-semibold text-muted">{day.moodExpectation}</div>
-              <div className="font-bold text-sage-700 pt-0.5">💛 {day.careTip}</div>
-            </div>
-          ))}
         </div>
       </div>
     </div>
