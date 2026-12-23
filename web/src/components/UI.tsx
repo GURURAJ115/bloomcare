@@ -36,12 +36,14 @@ export function ProgressBar({
 export function ToastBanner({ message, onClose }: { message: string | null; onClose: () => void }) {
   if (!message) return null;
   return (
-    <div
-      onClick={onClose}
-      className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 animate-pop-in bg-ink text-white px-5 py-3 rounded-2xl shadow-xl font-bold text-sm flex items-center gap-2 max-w-[90vw] cursor-pointer"
-    >
-      <span>✨</span>
-      <span>{message}</span>
+    <div className="fixed inset-x-3 bottom-24 z-50 flex justify-center pointer-events-none">
+      <div
+        onClick={onClose}
+        className="pointer-events-auto animate-pop-in bg-ink text-white px-5 py-3 rounded-2xl shadow-xl font-bold text-sm flex items-center gap-2 max-w-sm cursor-pointer"
+      >
+        <span>✨</span>
+        <span>{message}</span>
+      </div>
     </div>
   );
 }

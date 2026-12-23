@@ -70,6 +70,8 @@ export function FloatingChat() {
   const [camOff, setCamOff] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
   const [callError, setCallError] = useState<string | null>(null);
+  const [localStreamState, setLocalStreamState] = useState<MediaStream | null>(null);
+  const [remoteStreamState, setRemoteStreamState] = useState<MediaStream | null>(null);
 
   const hubRef = useRef<signalR.HubConnection | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
@@ -129,10 +131,31 @@ export function FloatingChat() {
     callStartRef.current = null;
     setCallStatus('idle');
     setIncomingCall(null);
+    setLocalStreamState(null);
+    setRemoteStreamState(null);
     setMuted(false);
     setCamOff(false);
     setCallSeconds(0);
   }, []);
+
+  // Always attach local/remote MediaStreams AFTER video/audio elements mount (critical for iOS Safari!)
+  useEffect(() => {
+    if (localVideoRef.current && localStreamState) {
+      localVideoRef.current.srcObject = localStreamState;
+      localVideoRef.current.play().catch(() => {});
+    }
+  }, [localStreamState, callStatus, callType]);
+
+  useEffect(() => {
+    if (remoteVideoRef.current && remoteStreamState && callType === 'video') {
+      remoteVideoRef.current.srcObject = remoteStreamState;
+      remoteVideoRef.current.play().catch(() => {});
+    }
+    if (remoteAudioRef.current && remoteStreamState) {
+      remoteAudioRef.current.srcObject = remoteStreamState;
+      remoteAudioRef.current.play().catch(() => {});
+    }
+  }, [remoteStreamState, callStatus, callType]);
 
   const recordCallLog = useCallback(
     async (status: 'completed' | 'missed' | 'declined' | 'cancelled', durationSec: number) => {
@@ -288,12 +311,7 @@ export function FloatingChat() {
     pc.ontrack = (e) => {
       const [remoteStream] = e.streams;
       if (!remoteStream) return;
-      if (type === 'video' && remoteVideoRef.current) {
-        remoteVideoRef.current.srcObject = remoteStream;
-      }
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remoteStream;
-      }
+      setRemoteStreamState(remoteStream);
     };
 
     pc.onconnectionstatechange = () => {
@@ -320,14 +338,21 @@ export function FloatingChat() {
     activeCallerIdRef.current = user.id;
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: type === 'video' ? { facingMode: 'user' } : false,
-      });
-      localStreamRef.current = stream;
-      if (type === 'video' && localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: type === 'video' ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false,
+        });
+      } catch {
+        // Fallback for strict iOS/Android camera constraint handling
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: type === 'video',
+        });
       }
+      localStreamRef.current = stream;
+      setLocalStreamState(stream);
 
       const pc = createPeerConnection(stream, type);
       const offer = await pc.createOffer();
@@ -351,14 +376,23 @@ export function FloatingChat() {
     if (!incomingCall || !hubRef.current) return;
     setCallError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: incomingCall.callType === 'video' ? { facingMode: 'user' } : false,
-      });
-      localStreamRef.current = stream;
-      if (incomingCall.callType === 'video' && localVideoRef.current) {
-        localVideoRef.current.srcObject = stream;
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video:
+            incomingCall.callType === 'video'
+              ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+              : false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: incomingCall.callType === 'video',
+        });
       }
+      localStreamRef.current = stream;
+      setLocalStreamState(stream);
 
       const pc = createPeerConnection(stream, incomingCall.callType);
       await pc.setRemoteDescription(new RTCSessionDescription(JSON.parse(incomingCall.sdpOffer)));
@@ -409,6 +443,7 @@ export function FloatingChat() {
     if (track) {
       track.enabled = !track.enabled;
       setCamOff(!track.enabled);
+      if (track.enabled) localVideoRef.current?.play().catch(() => {});
     }
   };
 
@@ -474,74 +509,88 @@ export function FloatingChat() {
       {/* Hidden audio element for remote WebRTC voice */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
-      {/* Incoming Call Banner (visible even when chat drawer is closed!) */}
+      {/* Incoming Call Banner (centered safely on ALL phones via flex wrapper!) */}
       {callStatus === 'ringing' && incomingCall && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] w-[min(360px,calc(100vw-24px))] duo-card p-4 border-sage-500 animate-pop-in space-y-3">
-          <div className="flex items-center gap-3">
-            <Avatar name={incomingCall.callerName} url={incomingCall.callerAvatarUrl} size={46} tone="terra" />
-            <div>
-              <div className="font-display font-bold text-ink text-base">{incomingCall.callerName}</div>
-              <div className="text-xs font-bold text-sage-700">
-                Incoming {incomingCall.callType === 'video' ? 'video' : 'voice'} call · P2P encrypted
+        <div className="fixed inset-x-3 top-4 z-[60] flex justify-center pointer-events-none">
+          <div className="pointer-events-auto w-full max-w-sm duo-card p-4 border-sage-500 animate-pop-in space-y-3">
+            <div className="flex items-center gap-3">
+              <Avatar name={incomingCall.callerName} url={incomingCall.callerAvatarUrl} size={46} tone="terra" />
+              <div className="min-w-0">
+                <div className="font-display font-bold text-ink text-base truncate">{incomingCall.callerName}</div>
+                <div className="text-xs font-bold text-sage-700">
+                  Incoming {incomingCall.callType === 'video' ? 'video' : 'voice'} call · P2P encrypted
+                </div>
               </div>
             </div>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button onClick={declineCall} className="btn-duo-blush py-2 text-xs">
-              <PhoneOff className="w-4 h-4" /> Decline
-            </button>
-            <button onClick={answerCall} className="btn-duo-sage py-2 text-xs">
-              {incomingCall.callType === 'video' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
-              Answer
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={declineCall} className="btn-duo-blush py-2 text-xs">
+                <PhoneOff className="w-4 h-4" /> Decline
+              </button>
+              <button onClick={answerCall} className="btn-duo-sage py-2 text-xs">
+                {incomingCall.callType === 'video' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+                Answer
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Active / Outgoing Call Overlay (Voice or Video) */}
+      {/* Active / Outgoing Call Overlay (Voice or Video — centered safely on ALL phones!) */}
       {(callStatus === 'calling' || callStatus === 'connected') && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] w-[min(360px,calc(100vw-24px))] duo-card p-4 border-sage-500 animate-pop-in space-y-3">
-          {callType === 'video' ? (
-            <div className="relative bg-black rounded-2xl overflow-hidden h-52">
-              <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
-              <video
-                ref={localVideoRef}
-                autoPlay
-                muted
-                playsInline
-                className="w-24 h-24 object-cover rounded-xl border-2 border-white absolute bottom-2 right-2"
-              />
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 py-1">
-              <Avatar name={partnerName} url={partnerAvatar} size={50} tone="terra" />
-              <div>
-                <div className="font-display font-bold text-ink">{partnerName}</div>
-                <div className="text-xs font-bold text-sage-700">
-                  {callStatus === 'calling' ? 'Calling...' : `Connected · ${fmtDur(callSeconds)}`}
+        <div className="fixed inset-x-3 top-4 z-[60] flex justify-center pointer-events-none">
+          <div className="pointer-events-auto w-full max-w-sm duo-card p-4 border-sage-500 animate-pop-in space-y-3">
+            {callType === 'video' ? (
+              <div className="relative bg-black rounded-2xl overflow-hidden h-56 sm:h-60">
+                <video
+                  ref={remoteVideoRef}
+                  autoPlay
+                  playsInline
+                  className="w-full h-full object-cover"
+                />
+                <video
+                  ref={localVideoRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="w-24 h-28 object-cover rounded-xl border-2 border-white absolute bottom-2 right-2 bg-[#16221C]"
+                />
+                {camOff && (
+                  <div className="w-24 h-28 rounded-xl border-2 border-white absolute bottom-2 right-2 bg-[#16221C] flex items-center justify-center text-[10px] font-bold text-muted">
+                    Cam off
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 py-1">
+                <Avatar name={partnerName} url={partnerAvatar} size={50} tone="terra" />
+                <div className="min-w-0">
+                  <div className="font-display font-bold text-ink truncate">{partnerName}</div>
+                  <div className="text-xs font-bold text-sage-700">
+                    {callStatus === 'calling' ? 'Calling...' : `Connected · ${fmtDur(callSeconds)}`}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-
-          {callType === 'video' && (
-            <div className="text-center text-xs font-bold text-muted">
-              {callStatus === 'calling' ? `Calling ${partnerName}...` : `Live · ${fmtDur(callSeconds)} · No recording`}
-            </div>
-          )}
-
-          <div className="flex justify-center gap-3">
-            <button onClick={toggleMute} className="btn-duo-soft p-2.5 rounded-full" title={muted ? 'Unmute' : 'Mute'}>
-              {muted ? <MicOff className="w-4 h-4 text-blush-600" /> : <Mic className="w-4 h-4" />}
-            </button>
-            {callType === 'video' && (
-              <button onClick={toggleCamera} className="btn-duo-soft p-2.5 rounded-full" title={camOff ? 'Camera on' : 'Camera off'}>
-                {camOff ? <VideoOff className="w-4 h-4 text-blush-600" /> : <Video className="w-4 h-4" />}
-              </button>
             )}
-            <button onClick={hangUp} className="btn-duo-blush px-5 py-2.5 rounded-full text-xs">
-              <PhoneOff className="w-4 h-4" /> End
-            </button>
+
+            {callType === 'video' && (
+              <div className="text-center text-xs font-bold text-muted">
+                {callStatus === 'calling' ? `Calling ${partnerName}...` : `Live · ${fmtDur(callSeconds)} · No recording`}
+              </div>
+            )}
+
+            <div className="flex justify-center gap-3">
+              <button onClick={toggleMute} className="btn-duo-soft p-2.5 rounded-full" title={muted ? 'Unmute' : 'Mute'}>
+                {muted ? <MicOff className="w-4 h-4 text-blush-600" /> : <Mic className="w-4 h-4" />}
+              </button>
+              {callType === 'video' && (
+                <button onClick={toggleCamera} className="btn-duo-soft p-2.5 rounded-full" title={camOff ? 'Camera on' : 'Camera off'}>
+                  {camOff ? <VideoOff className="w-4 h-4 text-blush-600" /> : <Video className="w-4 h-4" />}
+                </button>
+              )}
+              <button onClick={hangUp} className="btn-duo-blush px-5 py-2.5 rounded-full text-xs">
+                <PhoneOff className="w-4 h-4" /> End
+              </button>
+            </div>
           </div>
         </div>
       )}
