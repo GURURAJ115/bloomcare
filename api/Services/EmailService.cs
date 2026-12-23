@@ -8,8 +8,10 @@ namespace LeanPcos.Api.Services;
 public record EmailSendResult(bool Sent, string? ErrorDetail);
 
 /// <summary>
-/// Sends 6-digit email verification codes via Resend REST API (free 3,000/mo)
-/// OR standard SMTP (e.g. Gmail App Password).
+/// Sends 6-digit email verification codes via:
+/// 1) Brevo HTTPS API (free 300/day, NO custom domain required — just verify 1 Gmail sender!)
+/// 2) Resend HTTPS API (free 3,000/mo, requires verified domain to send to arbitrary emails)
+/// 3) Standard SMTP (e.g. Gmail App Password)
 /// </summary>
 public class EmailService(
     IHttpClientFactory httpClientFactory,
@@ -18,6 +20,9 @@ public class EmailService(
 {
     public bool IsDeliveryConfigured()
     {
+        var brevoKey = (Environment.GetEnvironmentVariable("BREVO_API_KEY") ?? config["Email:BrevoApiKey"])?.Trim();
+        if (!string.IsNullOrWhiteSpace(brevoKey)) return true;
+
         var resendKey = (Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"])?.Trim();
         if (!string.IsNullOrWhiteSpace(resendKey)) return true;
 
@@ -39,13 +44,47 @@ public class EmailService(
             </div>
             """;
 
-        // 1. Prefer Resend REST API (HTTPS — never blocked by Render)
+        // 1. Brevo REST API (best free zero-domain option on Render — HTTPS port 443!)
+        var brevoKey = (Environment.GetEnvironmentVariable("BREVO_API_KEY") ?? config["Email:BrevoApiKey"])?.Trim();
+        var fromEmail = (Environment.GetEnvironmentVariable("EMAIL_FROM") ?? config["Email:From"] ?? "").Trim();
+        if (!string.IsNullOrWhiteSpace(brevoKey))
+        {
+            try
+            {
+                var senderEmail = ExtractEmailAddress(fromEmail);
+                if (string.IsNullOrWhiteSpace(senderEmail))
+                    return new EmailSendResult(false, "Set EMAIL_FROM in Render to your verified Brevo sender Gmail (e.g., gururajsnaik115@gmail.com).");
+
+                var client = httpClientFactory.CreateClient("email");
+                client.DefaultRequestHeaders.Add("api-key", brevoKey);
+                var res = await client.PostAsJsonAsync("https://api.brevo.com/v3/smtp/email", new
+                {
+                    sender = new { name = "BloomCare", email = senderEmail },
+                    to = new[] { new { email = toEmail, name = displayName } },
+                    subject,
+                    htmlContent = html
+                });
+                if (res.IsSuccessStatusCode) return new EmailSendResult(true, null);
+
+                var errBody = await res.Content.ReadAsStringAsync();
+                logger.LogWarning("Brevo failed ({Status}): {Body}", res.StatusCode, errBody);
+                var snippet = errBody.Length > 180 ? errBody[..180] : errBody;
+                return new EmailSendResult(false, $"Brevo returned {(int)res.StatusCode}: {snippet}");
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Brevo email error");
+                return new EmailSendResult(false, $"Brevo error: {ex.Message}");
+            }
+        }
+
+        // 2. Resend REST API (HTTPS — requires verified domain for arbitrary recipients)
         var resendKey = (Environment.GetEnvironmentVariable("RESEND_API_KEY") ?? config["Email:ResendApiKey"])?.Trim();
         if (!string.IsNullOrWhiteSpace(resendKey))
         {
             try
             {
-                var from = (Environment.GetEnvironmentVariable("EMAIL_FROM") ?? config["Email:From"] ?? "BloomCare <onboarding@resend.dev>").Trim();
+                var from = string.IsNullOrWhiteSpace(fromEmail) ? "BloomCare <onboarding@resend.dev>" : fromEmail;
                 var client = httpClientFactory.CreateClient("email");
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", resendKey);
                 var res = await client.PostAsJsonAsync("https://api.resend.com/emails", new
@@ -61,7 +100,7 @@ public class EmailService(
                 logger.LogWarning("Resend failed ({Status}): {Body}", res.StatusCode, errBody);
                 var snippet = errBody.Length > 180 ? errBody[..180] : errBody;
                 if ((int)res.StatusCode == 403 && errBody.Contains("testing emails", StringComparison.OrdinalIgnoreCase))
-                    return new EmailSendResult(false, "Resend free sandbox (onboarding@resend.dev) only sends to your own Resend account email until you verify a domain. Use 'Continue with Google' or verify a domain in Resend!");
+                    return new EmailSendResult(false, "Resend free sandbox (onboarding@resend.dev) only sends to your own Resend account email until you verify a domain. Use 'Continue with Google', verify a domain in Resend, or add a free BREVO_API_KEY!");
                 return new EmailSendResult(false, $"Resend returned {(int)res.StatusCode}: {snippet}");
             }
             catch (Exception ex)
@@ -71,7 +110,7 @@ public class EmailService(
             }
         }
 
-        // 2. Fallback: SMTP (e.g. Gmail App Password)
+        // 3. Fallback: SMTP (e.g. Gmail App Password)
         var smtpHost = config["Smtp:Host"];
         var smtpUser = config["Smtp:User"];
         var smtpPass = config["Smtp:Password"];
@@ -96,6 +135,15 @@ public class EmailService(
             }
         }
 
-        return new EmailSendResult(false, "No RESEND_API_KEY or SMTP settings found on server. For instant verified access, tap Continue with Google!");
+        return new EmailSendResult(false, "No BREVO_API_KEY, RESEND_API_KEY, or SMTP settings found. For instant verified access, tap Continue with Google!");
+    }
+
+    private static string ExtractEmailAddress(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var lt = raw.IndexOf('<');
+        var gt = raw.IndexOf('>');
+        if (lt >= 0 && gt > lt) return raw[(lt + 1)..gt].Trim();
+        return raw.Trim();
     }
 }

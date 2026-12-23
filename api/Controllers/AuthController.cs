@@ -49,6 +49,10 @@ public class AuthController(
         return Ok(await BuildAuthResponseAsync(user));
     }
 
+    /// <summary>
+    /// Stores email signups strictly in PendingEmailSignups until the 6-digit OTP is verified.
+    /// NEVER creates a User row before verification (prevents stuck/unverified accounts blocking re-signup!).
+    /// </summary>
     [HttpPost("register")]
     public async Task<ActionResult<RegisterResponseDto>> Register([FromBody] RegisterRequest req)
     {
@@ -56,80 +60,156 @@ public class AuthController(
         if (string.IsNullOrWhiteSpace(email) || !email.Contains('@') || string.IsNullOrWhiteSpace(req.Password) || req.Password.Length < 6)
             return BadRequest(new { message = "Please provide a valid email and a password of at least 6 characters." });
 
-        if (await db.Users.AnyAsync(u => u.Email.ToLower() == email))
-            return Conflict(new { message = "An account with that email already exists. Please sign in!" });
+        // Reject ONLY if a VERIFIED account already exists
+        var existingUser = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+        if (existingUser != null)
+        {
+            if (existingUser.EmailVerified)
+                return Conflict(new { message = "An account with that email already exists. Please sign in!" });
 
-        var user = await provisioning.ProvisionNewUserAsync(
-            req.DisplayName,
-            email,
-            "local",
-            BCrypt.Net.BCrypt.HashPassword(req.Password),
-            onboardingCompleted: false,
-            emailVerified: false
-        );
+            // Clean up legacy stale unverified local row from earlier testing so email is unlocked
+            if (existingUser.AuthProvider == "local")
+            {
+                db.Users.Remove(existingUser);
+                await db.SaveChangesAsync();
+            }
+        }
 
         var code = GenerateSixDigitCode();
-        user.EmailVerificationCode = code;
-        user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+        var pending = await db.PendingEmailSignups.FirstOrDefaultAsync(p => p.Email.ToLower() == email);
+        if (pending == null)
+        {
+            pending = new PendingEmailSignup { Email = email };
+            db.PendingEmailSignups.Add(pending);
+        }
+
+        pending.DisplayName = string.IsNullOrWhiteSpace(req.DisplayName) ? email.Split('@')[0] : req.DisplayName.Trim();
+        pending.PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password);
+        pending.VerificationCode = code;
+        pending.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+        pending.UpdatedAtUtc = DateTime.UtcNow;
         await db.SaveChangesAsync();
 
-        var result = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
+        var result = await emailService.SendVerificationCodeAsync(pending.Email, pending.DisplayName, code);
         var message = result.Sent
-            ? $"We sent a 6-digit verification code to {user.Email}. Check your inbox (and spam folder)!"
+            ? $"We sent a 6-digit verification code to {pending.Email}. Check your inbox (and spam folder)!"
             : env.IsDevelopment()
                 ? $"Email not sent locally ({result.ErrorDetail}) — use the dev preview code below."
                 : $"Could not send verification email: {result.ErrorDetail}";
 
-        return Ok(new RegisterResponseDto(true, user.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
+        return Ok(new RegisterResponseDto(true, pending.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
     }
 
+    /// <summary>
+    /// Verifies the 6-digit OTP and ONLY THEN creates the real verified AppUser & starter profile.
+    /// </summary>
     [HttpPost("verify-email")]
     public async Task<ActionResult<AuthResponse>> VerifyEmail([FromBody] VerifyEmailRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
         var code = req.Code.Trim();
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
-        if (user == null)
-            return NotFound(new { message = "Account not found." });
 
-        if (user.EmailVerified)
-            return Ok(await BuildAuthResponseAsync(user));
+        // Check PendingEmailSignups first (new zero-pollution flow)
+        var pending = await db.PendingEmailSignups.FirstOrDefaultAsync(p => p.Email.ToLower() == email);
+        if (pending != null)
+        {
+            if (pending.VerificationCode != code)
+                return BadRequest(new { message = "That 6-digit code doesn't match. Please check and try again." });
 
-        if (string.IsNullOrWhiteSpace(user.EmailVerificationCode) || user.EmailVerificationCode != code)
+            if (pending.ExpiresAtUtc < DateTime.UtcNow)
+                return BadRequest(new { message = "That code expired. Tap 'Resend code' to get a fresh one!" });
+
+            // Final safeguard against race condition
+            var existingVerified = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+            if (existingVerified != null && existingVerified.EmailVerified)
+            {
+                db.PendingEmailSignups.Remove(pending);
+                await db.SaveChangesAsync();
+                return Ok(await BuildAuthResponseAsync(existingVerified));
+            }
+            if (existingVerified != null && !existingVerified.EmailVerified)
+            {
+                db.Users.Remove(existingVerified);
+                await db.SaveChangesAsync();
+            }
+
+            var newUser = await provisioning.ProvisionNewUserAsync(
+                pending.DisplayName,
+                pending.Email,
+                "local",
+                pending.PasswordHash,
+                onboardingCompleted: false,
+                emailVerified: true
+            );
+
+            db.PendingEmailSignups.Remove(pending);
+            await db.SaveChangesAsync();
+
+            return Ok(await BuildAuthResponseAsync(newUser));
+        }
+
+        // Legacy fallback for any older unverified user row
+        var legacy = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
+        if (legacy == null)
+            return NotFound(new { message = "No pending signup found for that email. Please create an account again!" });
+
+        if (legacy.EmailVerified)
+            return Ok(await BuildAuthResponseAsync(legacy));
+
+        if (string.IsNullOrWhiteSpace(legacy.EmailVerificationCode) || legacy.EmailVerificationCode != code)
             return BadRequest(new { message = "That 6-digit code doesn't match. Please check and try again." });
 
-        if (user.EmailVerificationExpiresAtUtc.HasValue && user.EmailVerificationExpiresAtUtc.Value < DateTime.UtcNow)
+        if (legacy.EmailVerificationExpiresAtUtc.HasValue && legacy.EmailVerificationExpiresAtUtc.Value < DateTime.UtcNow)
             return BadRequest(new { message = "That code expired. Tap 'Resend code' to get a fresh one!" });
 
-        user.EmailVerified = true;
-        user.EmailVerificationCode = null;
-        user.EmailVerificationExpiresAtUtc = null;
+        legacy.EmailVerified = true;
+        legacy.EmailVerificationCode = null;
+        legacy.EmailVerificationExpiresAtUtc = null;
         await db.SaveChangesAsync();
 
-        return Ok(await BuildAuthResponseAsync(user));
+        return Ok(await BuildAuthResponseAsync(legacy));
     }
 
     [HttpPost("resend-code")]
     public async Task<ActionResult<RegisterResponseDto>> ResendCode([FromBody] ResendCodeRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
+        var pending = await db.PendingEmailSignups.FirstOrDefaultAsync(p => p.Email.ToLower() == email);
+        if (pending != null)
+        {
+            var code = GenerateSixDigitCode();
+            pending.VerificationCode = code;
+            pending.ExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
+            pending.UpdatedAtUtc = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+
+            var result = await emailService.SendVerificationCodeAsync(pending.Email, pending.DisplayName, code);
+            var message = result.Sent
+                ? $"Sent a fresh 6-digit code to {pending.Email}!"
+                : env.IsDevelopment()
+                    ? $"Email not sent locally ({result.ErrorDetail}) — use the dev preview code below."
+                    : $"Could not send verification email: {result.ErrorDetail}";
+
+            return Ok(new RegisterResponseDto(true, pending.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
+        }
+
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
-        if (user == null) return NotFound(new { message = "Account not found." });
+        if (user == null) return NotFound(new { message = "No pending signup found. Please click Create Account first!" });
         if (user.EmailVerified) return Ok(new RegisterResponseDto(false, user.Email, "Email is already verified — you can sign in!"));
 
-        var code = GenerateSixDigitCode();
-        user.EmailVerificationCode = code;
+        var legacyCode = GenerateSixDigitCode();
+        user.EmailVerificationCode = legacyCode;
         user.EmailVerificationExpiresAtUtc = DateTime.UtcNow.AddMinutes(15);
         await db.SaveChangesAsync();
 
-        var result = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, code);
-        var message = result.Sent
+        var legacyRes = await emailService.SendVerificationCodeAsync(user.Email, user.DisplayName, legacyCode);
+        var legacyMsg = legacyRes.Sent
             ? $"Sent a fresh 6-digit code to {user.Email}!"
             : env.IsDevelopment()
-                ? $"Email not sent locally ({result.ErrorDetail}) — use the dev preview code below."
-                : $"Could not send verification email: {result.ErrorDetail}";
+                ? $"Email not sent locally ({legacyRes.ErrorDetail}) — use the dev preview code below."
+                : $"Could not send verification email: {legacyRes.ErrorDetail}";
 
-        return Ok(new RegisterResponseDto(true, user.Email, message, (!result.Sent && env.IsDevelopment()) ? code : null));
+        return Ok(new RegisterResponseDto(true, user.Email, legacyMsg, (!legacyRes.Sent && env.IsDevelopment()) ? legacyCode : null));
     }
 
     /// <summary>
@@ -160,6 +240,11 @@ public class AuthController(
         }
 
         var email = payload.Email.Trim().ToLowerInvariant();
+
+        // Clear any abandoned pending email signup if they chose Google instead
+        var pending = await db.PendingEmailSignups.FirstOrDefaultAsync(p => p.Email.ToLower() == email);
+        if (pending != null) db.PendingEmailSignups.Remove(pending);
+
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
         if (user == null)
         {
@@ -175,20 +260,17 @@ public class AuthController(
         }
         else
         {
-            var dirty = false;
-            if (!user.EmailVerified) { user.EmailVerified = true; dirty = true; }
+            user.EmailVerified = true;
             if (string.IsNullOrWhiteSpace(user.GoogleSubjectId))
             {
                 user.GoogleSubjectId = payload.Subject;
                 user.AuthProvider = "google";
-                dirty = true;
             }
             if (string.IsNullOrWhiteSpace(user.AvatarUrl) && !string.IsNullOrWhiteSpace(payload.Picture))
             {
                 user.AvatarUrl = payload.Picture;
-                dirty = true;
             }
-            if (dirty) await db.SaveChangesAsync();
+            await db.SaveChangesAsync();
         }
 
         return Ok(await BuildAuthResponseAsync(user));

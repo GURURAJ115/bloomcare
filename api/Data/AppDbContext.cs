@@ -30,6 +30,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<NotificationEvent> NotificationEvents => Set<NotificationEvent>();
     public DbSet<PushSubscriptionRecord> PushSubscriptions => Set<PushSubscriptionRecord>();
     public DbSet<PrescriptionRecord> Prescriptions => Set<PrescriptionRecord>();
+    public DbSet<PendingEmailSignup> PendingEmailSignups => Set<PendingEmailSignup>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -71,6 +72,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<NotificationEvent>()
             .HasIndex(n => new { n.OwnerUserId, n.DedupeKey })
+            .IsUnique();
+
+        modelBuilder.Entity<PendingEmailSignup>()
+            .HasIndex(p => p.Email)
             .IsUnique();
 
         modelBuilder.Entity<MedicationLog>()

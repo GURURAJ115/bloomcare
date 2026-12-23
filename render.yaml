@@ -37,4 +37,8 @@ services:
       - key: Google__ClientId
         sync: false # Optional: enable 1-tap Google Sign-In
       - key: RESEND_API_KEY
-        sync: false # Optional: free 3,000 emails/mo from resend.com for 6-digit email OTP verification
+        sync: false # Optional: free 3,000 emails/mo (requires verified domain for arbitrary recipients)
+      - key: BREVO_API_KEY
+        sync: false # Optional: free 300 emails/day, NO custom domain required!
+      - key: EMAIL_FROM
+        sync: false # e.g. your verified Brevo sender Gmail or Resend domain email

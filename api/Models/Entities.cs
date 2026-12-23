@@ -440,6 +440,20 @@ public class PushSubscriptionRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public class PendingEmailSignup
+{
+    public int Id { get; set; }
+    [MaxLength(150)]
+    public string Email { get; set; } = string.Empty;
+    [MaxLength(80)]
+    public string DisplayName { get; set; } = string.Empty;
+    public string PasswordHash { get; set; } = string.Empty;
+    [MaxLength(12)]
+    public string VerificationCode { get; set; } = string.Empty;
+    public DateTime ExpiresAtUtc { get; set; }
+    public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public class PrescriptionRecord
 {
     public int Id { get; set; }
