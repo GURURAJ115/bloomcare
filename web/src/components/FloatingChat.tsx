@@ -298,7 +298,7 @@ export function FloatingChat() {
 
   if (!user) return null;
 
-  const createPeerConnection = (stream: MediaStream, type: 'voice' | 'video') => {
+  const createPeerConnection = (stream: MediaStream) => {
     const pc = new RTCPeerConnection({ iceServers: buildIceServers() });
     stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
@@ -354,7 +354,7 @@ export function FloatingChat() {
       localStreamRef.current = stream;
       setLocalStreamState(stream);
 
-      const pc = createPeerConnection(stream, type);
+      const pc = createPeerConnection(stream);
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
@@ -394,7 +394,7 @@ export function FloatingChat() {
       localStreamRef.current = stream;
       setLocalStreamState(stream);
 
-      const pc = createPeerConnection(stream, incomingCall.callType);
+      const pc = createPeerConnection(stream);
       await pc.setRemoteDescription(new RTCSessionDescription(JSON.parse(incomingCall.sdpOffer)));
       for (const c of pendingCandidatesRef.current) {
         await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
