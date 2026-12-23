@@ -128,6 +128,23 @@ public record NotificationEventDto(
 
 public record SavePushSubscriptionRequest(string Endpoint, string P256dh, string Auth);
 
+public record ChatMessageDto(
+    int Id,
+    int SenderUserId,
+    string SenderName,
+    string? SenderAvatarUrl,
+    string Body,
+    bool IsRead,
+    DateTime SentAtUtc
+);
+
+public record ChatThreadDto(
+    List<ChatMessageDto> Messages,
+    int UnreadCount
+);
+
+public record SendChatMessageRequest(string Body);
+
 public record ProfileSummaryDto(
     int Age,
     double HeightCm,

@@ -1,0 +1,100 @@
+using LeanPcos.Api.Data;
+using LeanPcos.Api.Dtos;
+using LeanPcos.Api.Hubs;
+using LeanPcos.Api.Models;
+using LeanPcos.Api.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+
+namespace LeanPcos.Api.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/[controller]")]
+public class ChatController(
+    AppDbContext db,
+    IHubContext<ChatHub> hub) : ControllerBase
+{
+    [HttpGet("messages")]
+    public async Task<ActionResult<ChatThreadDto>> GetMessages()
+    {
+        var (userId, ownerId, _) = AuthService.GetClaims(User);
+
+        var rows = await db.ChatMessages
+            .Where(m => m.OwnerUserId == ownerId)
+            .OrderByDescending(m => m.SentAtUtc)
+            .Take(100)
+            .ToListAsync();
+        rows.Reverse();
+
+        var senderIds = rows.Select(r => r.SenderUserId).Distinct().ToList();
+        var senders = await db.Users
+            .Where(u => senderIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => new { u.DisplayName, u.AvatarUrl });
+
+        var dtos = rows.Select(m =>
+        {
+            senders.TryGetValue(m.SenderUserId, out var s);
+            return new ChatMessageDto(
+                m.Id, m.SenderUserId, s?.DisplayName ?? "Partner", s?.AvatarUrl,
+                m.Body, m.IsRead, m.SentAtUtc
+            );
+        }).ToList();
+
+        var unread = rows.Count(m => m.SenderUserId != userId && !m.IsRead);
+        return Ok(new ChatThreadDto(dtos, unread));
+    }
+
+    [HttpPost("messages")]
+    public async Task<ActionResult<ChatMessageDto>> SendMessage([FromBody] SendChatMessageRequest req)
+    {
+        var (userId, ownerId, _) = AuthService.GetClaims(User);
+        var body = req.Body?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(body))
+            return BadRequest(new { message = "Message cannot be empty." });
+
+        var sender = await db.Users.FindAsync(userId);
+        var msg = new ChatMessage
+        {
+            OwnerUserId = ownerId,
+            SenderUserId = userId,
+            Body = body.Length > 1000 ? body[..1000] : body,
+            IsRead = false,
+            SentAtUtc = DateTime.UtcNow
+        };
+
+        // 1. Always save durably to PostgreSQL / SQLite FIRST!
+        db.ChatMessages.Add(msg);
+        await db.SaveChangesAsync();
+
+        var dto = new ChatMessageDto(
+            msg.Id, msg.SenderUserId, sender?.DisplayName ?? "Partner", sender?.AvatarUrl,
+            msg.Body, msg.IsRead, msg.SentAtUtc
+        );
+
+        // 2. Broadcast live over SignalR WebSocket to the couple's private room
+        await hub.Clients.Group(ChatHub.GroupName(ownerId)).SendAsync("ReceiveMessage", dto);
+
+        return Ok(dto);
+    }
+
+    [HttpPost("read")]
+    public async Task<IActionResult> MarkRead()
+    {
+        var (userId, ownerId, _) = AuthService.GetClaims(User);
+        var unread = await db.ChatMessages
+            .Where(m => m.OwnerUserId == ownerId && m.SenderUserId != userId && !m.IsRead)
+            .ToListAsync();
+
+        if (unread.Count > 0)
+        {
+            foreach (var m in unread) m.IsRead = true;
+            await db.SaveChangesAsync();
+            await hub.Clients.Group(ChatHub.GroupName(ownerId)).SendAsync("MessagesRead", new { readByUserId = userId });
+        }
+
+        return Ok(new { marked = unread.Count });
+    }
+}

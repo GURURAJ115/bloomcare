@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { api } from './lib/api';
 import { AdminShell, type AdminTab, UserShell, type UserTab } from './components/Layout';
+import { FloatingChat } from './components/FloatingChat';
 import { ToastBanner } from './components/UI';
 import { AuthPage } from './pages/AuthPage';
 import { OnboardingPage } from './pages/OnboardingPage';
@@ -184,6 +185,7 @@ function AppRouter() {
         onToast={showToast}
         onReopenOnboarding={() => setEditOnboarding(true)}
       />
+      {user && !showOnboarding && <FloatingChat />}
       <ToastBanner message={toast} onClose={() => setToast(null)} />
     </>
   );

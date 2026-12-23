@@ -31,6 +31,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PushSubscriptionRecord> PushSubscriptions => Set<PushSubscriptionRecord>();
     public DbSet<PrescriptionRecord> Prescriptions => Set<PrescriptionRecord>();
     public DbSet<PendingEmailSignup> PendingEmailSignups => Set<PendingEmailSignup>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -77,6 +78,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<PendingEmailSignup>()
             .HasIndex(p => p.Email)
             .IsUnique();
+
+        modelBuilder.Entity<ChatMessage>()
+            .HasIndex(c => new { c.OwnerUserId, c.SentAtUtc });
 
         modelBuilder.Entity<MedicationLog>()
             .HasIndex(m => new { m.MedicationItemId, m.LogDate })

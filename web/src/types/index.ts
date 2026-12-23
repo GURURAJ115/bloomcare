@@ -293,6 +293,21 @@ export interface RegisterResponseDto {
   devCodePreview?: string | null;
 }
 
+export interface ChatMessageDto {
+  id: number;
+  senderUserId: number;
+  senderName: string;
+  senderAvatarUrl?: string | null;
+  body: string;
+  isRead: boolean;
+  sentAtUtc: string;
+}
+
+export interface ChatThreadDto {
+  messages: ChatMessageDto[];
+  unreadCount: number;
+}
+
 export interface DailyDigestDto {
   digestDate: string;
   summaryForHer: string;

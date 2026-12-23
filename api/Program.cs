@@ -1,5 +1,6 @@
 using System.Text;
 using LeanPcos.Api.Data;
+using LeanPcos.Api.Hubs;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
@@ -73,9 +74,24 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = jwtAudience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
         };
+        // Allow SignalR WebSockets to authenticate using ?access_token=<jwt>
+        options.Events = new JwtBearerEvents
+        {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                var path = context.HttpContext.Request.Path;
+                if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs/chat"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
+builder.Services.AddSignalR();
 builder.Services.AddHttpClient("gemini", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("cloudinary", client => client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddHttpClient("email", client => client.Timeout = TimeSpan.FromSeconds(15));
@@ -160,5 +176,6 @@ app.MapGet("/api/health", () => Results.Ok(new
     time = DateTime.UtcNow
 }));
 app.MapControllers();
+app.MapHub<ChatHub>("/hubs/chat");
 
 app.Run();

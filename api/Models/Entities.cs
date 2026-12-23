@@ -440,6 +440,17 @@ public class PushSubscriptionRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public class ChatMessage
+{
+    public int Id { get; set; }
+    public int OwnerUserId { get; set; } // Workspace / couple scope (strict isolation!)
+    public int SenderUserId { get; set; }
+    [MaxLength(1000)]
+    public string Body { get; set; } = string.Empty;
+    public bool IsRead { get; set; }
+    public DateTime SentAtUtc { get; set; } = DateTime.UtcNow;
+}
+
 public class PendingEmailSignup
 {
     public int Id { get; set; }
