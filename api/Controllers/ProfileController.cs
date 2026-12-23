@@ -150,6 +150,7 @@ public class ProfileController(
             foreach (var x in await db.XpEvents.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
             foreach (var x in await db.NotificationEvents.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
             foreach (var x in await db.ChatMessages.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.CallLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
 
             // Point the CareAdmin partner to HER real account now
             foreach (var admin in await db.Users.Where(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == oldOwnerId).ToListAsync())

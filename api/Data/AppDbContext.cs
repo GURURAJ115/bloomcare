@@ -32,6 +32,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<PrescriptionRecord> Prescriptions => Set<PrescriptionRecord>();
     public DbSet<PendingEmailSignup> PendingEmailSignups => Set<PendingEmailSignup>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<CallLog> CallLogs => Set<CallLog>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -81,6 +82,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         modelBuilder.Entity<ChatMessage>()
             .HasIndex(c => new { c.OwnerUserId, c.SentAtUtc });
+
+        modelBuilder.Entity<CallLog>()
+            .HasIndex(c => new { c.OwnerUserId, c.StartedAtUtc });
 
         modelBuilder.Entity<MedicationLog>()
             .HasIndex(m => new { m.MedicationItemId, m.LogDate })

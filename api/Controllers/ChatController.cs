@@ -97,4 +97,78 @@ public class ChatController(
 
         return Ok(new { marked = unread.Count });
     }
+
+    // --- Call Logs (ONLY metadata saved — zero audio/video ever stored!) ---
+    [HttpGet("calls")]
+    public async Task<ActionResult<List<CallLogDto>>> GetCallLogs()
+    {
+        var (_, ownerId, _) = AuthService.GetClaims(User);
+        var logs = await db.CallLogs
+            .Where(c => c.OwnerUserId == ownerId)
+            .OrderByDescending(c => c.StartedAtUtc)
+            .Take(30)
+            .ToListAsync();
+
+        var ids = logs.Select(l => l.CallerUserId).Distinct().ToList();
+        var names = await db.Users.Where(u => ids.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.DisplayName);
+
+        return Ok(logs.Select(c => new CallLogDto(
+            c.Id, c.CallerUserId, names.GetValueOrDefault(c.CallerUserId, "Partner"),
+            c.CallType, c.Status, c.DurationSeconds, c.StartedAtUtc
+        )).ToList());
+    }
+
+    [HttpPost("calls")]
+    public async Task<ActionResult<CallLogDto>> LogCall([FromBody] CreateCallLogRequest req)
+    {
+        var (userId, ownerId, _) = AuthService.GetClaims(User);
+        var callerId = req.CallerUserId ?? userId;
+        var callType = req.CallType == "video" ? "video" : "voice";
+        var status = req.Status is "completed" or "missed" or "declined" or "cancelled" ? req.Status : "completed";
+        var duration = Math.Max(0, req.DurationSeconds);
+
+        var entry = new CallLog
+        {
+            OwnerUserId = ownerId,
+            CallerUserId = callerId,
+            CallType = callType,
+            Status = status,
+            DurationSeconds = duration,
+            StartedAtUtc = DateTime.UtcNow.AddSeconds(-duration),
+            EndedAtUtc = DateTime.UtcNow
+        };
+        db.CallLogs.Add(entry);
+        await db.SaveChangesAsync();
+
+        // Also drop a neat call summary line right inside the couple's chat thread
+        var caller = await db.Users.FindAsync(callerId);
+        var durText = duration >= 60 ? $"{duration / 60}m {duration % 60}s" : $"{duration}s";
+        var icon = callType == "video" ? "📹" : "📞";
+        var chatBody = status switch
+        {
+            "completed" => $"{icon} {(callType == "video" ? "Video" : "Voice")} call · {durText}",
+            "declined" => $"{icon} Declined {(callType == "video" ? "video" : "voice")} call",
+            "missed" => $"{icon} Missed {(callType == "video" ? "video" : "voice")} call",
+            _ => $"{icon} Cancelled {(callType == "video" ? "video" : "voice")} call"
+        };
+
+        var msg = new ChatMessage
+        {
+            OwnerUserId = ownerId,
+            SenderUserId = callerId,
+            Body = chatBody,
+            IsRead = status == "completed",
+            SentAtUtc = DateTime.UtcNow
+        };
+        db.ChatMessages.Add(msg);
+        await db.SaveChangesAsync();
+
+        var msgDto = new ChatMessageDto(
+            msg.Id, msg.SenderUserId, caller?.DisplayName ?? "Partner", caller?.AvatarUrl,
+            msg.Body, msg.IsRead, msg.SentAtUtc
+        );
+        await hub.Clients.Group(ChatHub.GroupName(ownerId)).SendAsync("ReceiveMessage", msgDto);
+
+        return Ok(new CallLogDto(entry.Id, callerId, caller?.DisplayName ?? "Partner", callType, status, duration, entry.StartedAtUtc));
+    }
 }

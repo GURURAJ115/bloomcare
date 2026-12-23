@@ -440,6 +440,20 @@ public class PushSubscriptionRecord
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 
+public class CallLog
+{
+    public int Id { get; set; }
+    public int OwnerUserId { get; set; }
+    public int CallerUserId { get; set; }
+    [MaxLength(16)]
+    public string CallType { get; set; } = "voice"; // voice | video
+    [MaxLength(20)]
+    public string Status { get; set; } = "completed"; // completed | missed | declined | cancelled
+    public int DurationSeconds { get; set; }
+    public DateTime StartedAtUtc { get; set; } = DateTime.UtcNow;
+    public DateTime? EndedAtUtc { get; set; }
+}
+
 public class ChatMessage
 {
     public int Id { get; set; }

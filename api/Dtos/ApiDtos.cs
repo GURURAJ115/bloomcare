@@ -145,6 +145,18 @@ public record ChatThreadDto(
 
 public record SendChatMessageRequest(string Body);
 
+public record CreateCallLogRequest(string CallType, string Status, int DurationSeconds, int? CallerUserId = null);
+
+public record CallLogDto(
+    int Id,
+    int CallerUserId,
+    string CallerName,
+    string CallType,
+    string Status,
+    int DurationSeconds,
+    DateTime StartedAtUtc
+);
+
 public record ProfileSummaryDto(
     int Age,
     double HeightCm,
