@@ -20,6 +20,9 @@ declare global {
 }
 
 const IS_DEV = import.meta.env.DEV;
+const DEFAULT_GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+  '376125123706-3hrudv088o56oldmigvpfdtvglm7d6fb.apps.googleusercontent.com';
 
 export function AuthPage() {
   const { login, register, verifyEmail, resendCode, loginWithGoogle } = useAuth();
@@ -33,7 +36,10 @@ export function AuthPage() {
   const [devCodeHint, setDevCodeHint] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [authCfg, setAuthCfg] = useState<AuthConfigDto | null>(null);
+  const [authCfg, setAuthCfg] = useState<AuthConfigDto | null>({
+    googleEnabled: true,
+    googleClientId: DEFAULT_GOOGLE_CLIENT_ID,
+  });
   const googleBtnRef = useRef<HTMLDivElement | null>(null);
   const googleLoginCbRef = useRef(loginWithGoogle);
   googleLoginCbRef.current = loginWithGoogle;

@@ -24,6 +24,7 @@ public record UserSummaryDto(
 
 public record UpdateProfileNameRequest(string DisplayName);
 public record UpdateCompanionEmailRequest(string Email);
+public record JoinByInviteCodeRequest(string InviteCode);
 
 public record CompleteOnboardingRequest(
     string SetupRole, // "self" | "partner_link" | "partner_create"

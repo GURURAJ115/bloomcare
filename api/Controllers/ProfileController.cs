@@ -31,10 +31,6 @@ public class ProfileController(
         return Ok(new { displayName = user.DisplayName });
     }
 
-    /// <summary>
-    /// Allows CareAdmin to assign or update her real Gmail/email on a pre-created companion account
-    /// so she lands straight inside it when she signs in with Google.
-    /// </summary>
     [HttpPut("companion-email")]
     [Authorize(Roles = AppRoles.CareAdmin)]
     public async Task<IActionResult> UpdateCompanionEmail([FromBody] UpdateCompanionEmailRequest req)
@@ -54,7 +50,7 @@ public class ProfileController(
         if (owner == null) return NotFound();
 
         owner.Email = email;
-        owner.EmailVerified = true; // Ready for instant Google Sign-In
+        owner.EmailVerified = true;
         await db.SaveChangesAsync();
         return Ok(new { email = owner.Email, message = $"Updated! Tell her to sign in with Google using {owner.Email}." });
     }
@@ -75,12 +71,106 @@ public class ProfileController(
     }
 
     /// <summary>
-    /// Guided Couple / Self Onboarding Wizard.
-    /// - "self": configures the logged-in user's own companion profile.
-    /// - "partner_link": links the logged-in user as CareAdmin to an existing User via Invite Code.
-    /// - "partner_create": creates a REAL SEPARATE companion User account for her email (or placeholder + invite code)
-    ///   and links the logged-in user as CareAdmin to it!
+    /// Universal 1-Box Invite Code Endpoint!
+    /// Automatically determines the right role:
+    ///  - If code belongs to a placeholder account created by a CareAdmin -> caller CLAIMS that profile as User (her app)!
+    ///  - If code belongs to a real User -> caller links as CareAdmin (boyfriend/partner console)!
     /// </summary>
+    [HttpPost("join-code")]
+    public async Task<ActionResult<AuthResponse>> JoinByInviteCode([FromBody] JoinByInviteCodeRequest req)
+    {
+        var (userId, _, _) = AuthService.GetClaims(User);
+        var me = await db.Users.FindAsync(userId);
+        if (me == null) return NotFound();
+
+        var code = req.InviteCode?.Trim().ToUpperInvariant() ?? "";
+        if (string.IsNullOrWhiteSpace(code))
+            return BadRequest(new { message = "Please enter the 6-character invite code." });
+
+        // Match either a companion owner's invite code OR a CareAdmin's linked owner's invite code
+        var target = await db.Users.FirstOrDefaultAsync(u => u.PartnerInviteCode == code);
+        if (target == null)
+            return NotFound(new { message = "Invite code not found. Double-check the 6 characters!" });
+
+        // Resolve to the companion owner row if the code happened to sit on a CareAdmin
+        if (target.Role == AppRoles.CareAdmin && target.LinkedOwnerUserId.HasValue)
+        {
+            var resolved = await db.Users.FindAsync(target.LinkedOwnerUserId.Value);
+            if (resolved != null) target = resolved;
+        }
+
+        if (target.Id == me.Id)
+            return BadRequest(new { message = "That's your own invite code — share it with your partner!" });
+
+        // CASE A: Target is a placeholder profile pre-created by a CareAdmin (pending-...@bloomcare.local)
+        // Transfer ALL pre-configured data directly to HER real account (`me` becomes User)!
+        if (target.Email.StartsWith("pending-", StringComparison.OrdinalIgnoreCase))
+        {
+            var oldOwnerId = target.Id;
+            var newOwnerId = me.Id;
+
+            // Remove caller's empty starter profile/slots/gamification/aiConfig so claimed data moves cleanly
+            var oldCallerProfile = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == newOwnerId);
+            if (oldCallerProfile != null) db.UserProfiles.Remove(oldCallerProfile);
+            var oldCallerSlots = await db.RoutineSlots.Where(s => s.OwnerUserId == newOwnerId).ToListAsync();
+            db.RoutineSlots.RemoveRange(oldCallerSlots);
+            var oldCallerGami = await db.GamificationStates.FirstOrDefaultAsync(g => g.OwnerUserId == newOwnerId);
+            if (oldCallerGami != null) db.GamificationStates.Remove(oldCallerGami);
+            var oldCallerAi = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == newOwnerId);
+            if (oldCallerAi != null) db.UserAiConfigs.Remove(oldCallerAi);
+            var oldCallerNotes = await db.ComfortNotes.Where(n => n.OwnerUserId == newOwnerId && n.IsSystemSeed).ToListAsync();
+            db.ComfortNotes.RemoveRange(oldCallerNotes);
+            await db.SaveChangesAsync();
+
+            // Re-point placeholder's rich setup to caller's real User ID
+            var targetProfile = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == oldOwnerId);
+            if (targetProfile != null) { targetProfile.UserId = newOwnerId; targetProfile.OnboardingCompleted = true; }
+
+            var targetGami = await db.GamificationStates.FirstOrDefaultAsync(g => g.OwnerUserId == oldOwnerId);
+            if (targetGami != null) targetGami.OwnerUserId = newOwnerId;
+
+            var targetAi = await db.UserAiConfigs.FirstOrDefaultAsync(a => a.OwnerUserId == oldOwnerId);
+            if (targetAi != null) targetAi.OwnerUserId = newOwnerId;
+
+            foreach (var x in await db.RoutineSlots.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.RoutineCheckIns.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.MealLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.HydrationLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.FiberChecks.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.WalkLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.WorkoutLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.DailyCheckIns.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.Medications.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.MedicationLogs.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.ComfortNotes.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.PartnerCycleRecords.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.PeriodSignalAlerts.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.Prescriptions.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.DailyDigests.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.XpEvents.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+            foreach (var x in await db.NotificationEvents.Where(r => r.OwnerUserId == oldOwnerId).ToListAsync()) x.OwnerUserId = newOwnerId;
+
+            // Point the CareAdmin partner to HER real account now
+            foreach (var admin in await db.Users.Where(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == oldOwnerId).ToListAsync())
+                admin.LinkedOwnerUserId = newOwnerId;
+
+            me.Role = AppRoles.User;
+            me.LinkedOwnerUserId = null;
+            me.PartnerInviteCode = target.PartnerInviteCode;
+            db.Users.Remove(target);
+            await db.SaveChangesAsync();
+
+            return Ok(await BuildAuthResponseAsync(me, newOwnerId));
+        }
+
+        // CASE B: Target is a real User (she set up her own account first) -> caller joins as CareAdmin!
+        me.Role = AppRoles.CareAdmin;
+        me.LinkedOwnerUserId = target.Id;
+        await db.SaveChangesAsync();
+
+        return Ok(await BuildAuthResponseAsync(me, target.Id));
+    }
+
     [HttpPost("onboarding")]
     public async Task<ActionResult<AuthResponse>> CompleteOnboarding([FromBody] CompleteOnboardingRequest req)
     {
@@ -88,111 +178,98 @@ public class ProfileController(
         var user = await db.Users.FindAsync(userId);
         if (user == null) return NotFound();
 
+        // Route any invite-code link directly through our universal resolver!
+        if (req.SetupRole == "partner_link")
+            return await JoinByInviteCode(new JoinByInviteCodeRequest(req.PartnerInviteCode ?? ""));
+
         int targetOwnerId = user.Role == AppRoles.CareAdmin ? (user.LinkedOwnerUserId ?? user.Id) : user.Id;
 
-        if (req.SetupRole == "partner_link")
+        if (req.SetupRole == "partner_create")
         {
-            var code = req.PartnerInviteCode?.Trim().ToUpperInvariant() ?? "";
-            if (string.IsNullOrWhiteSpace(code))
-                return BadRequest(new { message = "Please enter her 6-character Partner Invite Code." });
-
-            var owner = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.User && u.PartnerInviteCode == code);
-            if (owner == null)
-                return NotFound(new { message = "Invite code not found. Double-check the code from her Profile screen!" });
-
             user.Role = AppRoles.CareAdmin;
-            user.LinkedOwnerUserId = owner.Id;
-            targetOwnerId = owner.Id;
-            await db.SaveChangesAsync();
-        }
-        else
-        {
-            if (req.SetupRole == "partner_create")
+            var needsSeparateOwner = !user.LinkedOwnerUserId.HasValue || user.LinkedOwnerUserId.Value == user.Id;
+            var normalizedHerEmail = req.HerEmail?.Trim().ToLowerInvariant();
+
+            if (needsSeparateOwner)
             {
-                user.Role = AppRoles.CareAdmin;
-
-                // Ensure we have a REAL SEPARATE AppUser row for her companion account!
-                var needsSeparateOwner = !user.LinkedOwnerUserId.HasValue || user.LinkedOwnerUserId.Value == user.Id;
-                var normalizedHerEmail = req.HerEmail?.Trim().ToLowerInvariant();
-
-                if (needsSeparateOwner)
+                AppUser? existingHer = null;
+                if (!string.IsNullOrWhiteSpace(normalizedHerEmail))
                 {
-                    AppUser? existingHer = null;
-                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail))
-                    {
-                        existingHer = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedHerEmail);
-                        if (existingHer != null && existingHer.Id == user.Id)
-                            return BadRequest(new { message = "Her email must be different from your own partner email!" });
-                    }
+                    existingHer = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedHerEmail);
+                    if (existingHer != null && existingHer.Id == user.Id)
+                        return BadRequest(new { message = "Her email must be different from your own partner email!" });
+                }
 
-                    if (existingHer != null)
-                    {
-                        targetOwnerId = existingHer.Id;
-                    }
-                    else
-                    {
-                        var tempCode = SchemaUpgradeService.GenerateInviteCode();
-                        var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
-                            ? normalizedHerEmail
-                            : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
-
-                        var herUser = await provisioning.ProvisionNewUserAsync(
-                            string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
-                            herEmailToUse,
-                            "google",
-                            onboardingCompleted: true,
-                            emailVerified: true
-                        );
-                        targetOwnerId = herUser.Id;
-                    }
-                    user.LinkedOwnerUserId = targetOwnerId;
+                if (existingHer != null)
+                {
+                    targetOwnerId = existingHer.Id;
                 }
                 else
                 {
-                    targetOwnerId = user.LinkedOwnerUserId!.Value;
-                    var existingOwner = await db.Users.FindAsync(targetOwnerId);
-                    if (existingOwner != null)
+                    var tempCode = SchemaUpgradeService.GenerateInviteCode();
+                    var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
+                        ? normalizedHerEmail
+                        : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
+
+                    var herUser = await provisioning.ProvisionNewUserAsync(
+                        string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
+                        herEmailToUse,
+                        "google",
+                        onboardingCompleted: true,
+                        emailVerified: true
+                    );
+                    targetOwnerId = herUser.Id;
+                }
+                user.LinkedOwnerUserId = targetOwnerId;
+            }
+            else
+            {
+                targetOwnerId = user.LinkedOwnerUserId!.Value;
+                var existingOwner = await db.Users.FindAsync(targetOwnerId);
+                if (existingOwner != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(req.HerName))
+                        existingOwner.DisplayName = req.HerName.Trim();
+                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail) && normalizedHerEmail != existingOwner.Email)
                     {
-                        if (!string.IsNullOrWhiteSpace(req.HerName))
-                            existingOwner.DisplayName = req.HerName.Trim();
-                        if (!string.IsNullOrWhiteSpace(normalizedHerEmail) && normalizedHerEmail != existingOwner.Email)
-                        {
-                            var taken = await db.Users.AnyAsync(u => u.Email.ToLower() == normalizedHerEmail && u.Id != existingOwner.Id);
-                            if (!taken) existingOwner.Email = normalizedHerEmail;
-                        }
+                        var taken = await db.Users.AnyAsync(u => u.Email.ToLower() == normalizedHerEmail && u.Id != existingOwner.Id);
+                        if (!taken) existingOwner.Email = normalizedHerEmail;
                     }
                 }
             }
-
-            var profile = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == targetOwnerId);
-            if (profile == null)
-            {
-                profile = new UserProfile { UserId = targetOwnerId };
-                db.UserProfiles.Add(profile);
-            }
-
-            profile.Age = Math.Clamp(req.Age > 0 ? req.Age : 24, 13, 80);
-            profile.HeightCm = Math.Clamp(req.HeightCm > 0 ? req.HeightCm : 162, 120, 220);
-            profile.MaintenanceMinKg = req.MaintenanceMinKg > 0 ? req.MaintenanceMinKg : 50;
-            profile.MaintenanceMaxKg = req.MaintenanceMaxKg > 0 ? req.MaintenanceMaxKg : 52;
-            profile.WaterTargetMl = Math.Clamp(req.WaterTargetMl > 0 ? req.WaterTargetMl : 2500, 1200, 4500);
-            profile.StepTarget = Math.Clamp(req.StepTarget > 0 ? req.StepTarget : 4500, 1000, 20000);
-            profile.ProteinTargetG = Math.Clamp(req.ProteinTargetG > 0 ? req.ProteinTargetG : 55, 25, 150);
-            profile.FiberTargetG = Math.Clamp(req.FiberTargetG > 0 ? req.FiberTargetG : 25, 12, 60);
-            profile.LivingContext = string.IsNullOrWhiteSpace(req.LivingContext) ? profile.LivingContext : req.LivingContext.Trim();
-            profile.GoalSummary = string.IsNullOrWhiteSpace(req.GoalSummary) ? profile.GoalSummary : req.GoalSummary.Trim();
-            profile.FoodStaples = req.FoodStaples?.Trim() ?? "";
-            profile.DislikesOrAllergies = req.DislikesOrAllergies?.Trim() ?? "";
-            profile.HealthFactors = req.HealthFactors?.Trim() ?? "";
-            profile.OnboardingCompleted = true;
-
-            if (req.SetupRole == "self" && !string.IsNullOrWhiteSpace(req.HerName))
-                user.DisplayName = req.HerName.Trim();
-
-            await db.SaveChangesAsync();
         }
 
-        // Rebuild AuthResponse with fresh role claims in JWT
+        var profile = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == targetOwnerId);
+        if (profile == null)
+        {
+            profile = new UserProfile { UserId = targetOwnerId };
+            db.UserProfiles.Add(profile);
+        }
+
+        profile.Age = Math.Clamp(req.Age > 0 ? req.Age : 24, 13, 80);
+        profile.HeightCm = Math.Clamp(req.HeightCm > 0 ? req.HeightCm : 162, 120, 220);
+        profile.MaintenanceMinKg = req.MaintenanceMinKg > 0 ? req.MaintenanceMinKg : 50;
+        profile.MaintenanceMaxKg = req.MaintenanceMaxKg > 0 ? req.MaintenanceMaxKg : 52;
+        profile.WaterTargetMl = Math.Clamp(req.WaterTargetMl > 0 ? req.WaterTargetMl : 2500, 1200, 4500);
+        profile.StepTarget = Math.Clamp(req.StepTarget > 0 ? req.StepTarget : 4500, 1000, 20000);
+        profile.ProteinTargetG = Math.Clamp(req.ProteinTargetG > 0 ? req.ProteinTargetG : 55, 25, 150);
+        profile.FiberTargetG = Math.Clamp(req.FiberTargetG > 0 ? req.FiberTargetG : 25, 12, 60);
+        profile.LivingContext = string.IsNullOrWhiteSpace(req.LivingContext) ? profile.LivingContext : req.LivingContext.Trim();
+        profile.GoalSummary = string.IsNullOrWhiteSpace(req.GoalSummary) ? profile.GoalSummary : req.GoalSummary.Trim();
+        profile.FoodStaples = req.FoodStaples?.Trim() ?? "";
+        profile.DislikesOrAllergies = req.DislikesOrAllergies?.Trim() ?? "";
+        profile.HealthFactors = req.HealthFactors?.Trim() ?? "";
+        profile.OnboardingCompleted = true;
+
+        if (req.SetupRole == "self" && !string.IsNullOrWhiteSpace(req.HerName))
+            user.DisplayName = req.HerName.Trim();
+
+        await db.SaveChangesAsync();
+        return Ok(await BuildAuthResponseAsync(user, targetOwnerId));
+    }
+
+    private async Task<AuthResponse> BuildAuthResponseAsync(AppUser user, int targetOwnerId)
+    {
         var token = authService.CreateToken(user);
         var ownerEntity = await db.Users.FindAsync(targetOwnerId);
         var prof = await db.UserProfiles.FirstOrDefaultAsync(p => p.UserId == targetOwnerId);
@@ -214,7 +291,7 @@ public class ProfileController(
             partnerEmail = partner?.Email;
         }
 
-        return Ok(new AuthResponse(
+        return new AuthResponse(
             token,
             new UserSummaryDto(
                 user.Id, user.Email, user.DisplayName, user.Role, targetOwnerId,
@@ -222,6 +299,6 @@ public class ProfileController(
                 ownerEntity?.PartnerInviteCode ?? user.PartnerInviteCode,
                 partnerName, partnerAvatar, partnerEmail
             )
-        ));
+        );
     }
 }

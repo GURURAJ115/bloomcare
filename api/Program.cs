@@ -124,7 +124,8 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await SeedData.InitializeAsync(db);
+    var seedDemo = app.Environment.IsDevelopment() || string.Equals(Environment.GetEnvironmentVariable("SEED_DEMO_USERS"), "true", StringComparison.OrdinalIgnoreCase);
+    await SeedData.InitializeAsync(db, seedDemo);
 }
 
 // Serve local uploaded photos only when using Local storage

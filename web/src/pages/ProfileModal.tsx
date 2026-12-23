@@ -80,26 +80,16 @@ export function ProfileModal({
     if (!linkCode.trim()) return;
     setSaving(true);
     try {
-      const res = await api.post<AuthResponse>('/api/profile/onboarding', {
-        setupRole: 'partner_link',
-        partnerInviteCode: linkCode.trim().toUpperCase(),
-        age: 24,
-        heightCm: 162,
-        maintenanceMinKg: 50,
-        maintenanceMaxKg: 52,
-        waterTargetMl: 2500,
-        stepTarget: 4500,
-        proteinTargetG: 55,
-        fiberTargetG: 25,
-        livingContext: '',
-        goalSummary: '',
-        foodStaples: '',
-        dislikesOrAllergies: '',
-        healthFactors: '',
+      const res = await api.post<AuthResponse>('/api/profile/join-code', {
+        inviteCode: linkCode.trim().toUpperCase(),
       });
       applyAuth(res);
       setLinkCode('');
-      onToast('Linked to partner workspace! 💛');
+      onToast(
+        res.user.role === 'User'
+          ? 'Your companion profile is claimed & ready! 🌱'
+          : `Linked as partner caring for ${res.user.linkedPartnerName || 'her'}! 💛`
+      );
       onClose();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Invite code not found');

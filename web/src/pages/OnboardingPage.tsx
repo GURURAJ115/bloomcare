@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, HeartHandshake, Sparkles } from 'lucide-react';
+import { ArrowRight, HeartHandshake, KeyRound, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { Mascot } from '../components/Mascot';
@@ -14,7 +14,7 @@ export function OnboardingPage({
 }) {
   const { user, applyAuth } = useAuth();
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [setupRole, setSetupRole] = useState<'self' | 'partner_link' | 'partner_create'>('self');
+  const [setupRole, setSetupRole] = useState<'self' | 'partner_create'>('self');
   const [inviteCode, setInviteCode] = useState('');
   const [herName, setHerName] = useState(user?.displayName || '');
   const [herEmail, setHerEmail] = useState('');
@@ -33,12 +33,32 @@ export function OnboardingPage({
   const [healthFactors, setHealthFactors] = useState('Lean PCOS');
   const [busy, setBusy] = useState(false);
 
-  const finish = async (overrideRole?: 'partner_link') => {
+  const joinWithCode = async () => {
+    if (!inviteCode.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api.post<AuthResponse>('/api/profile/join-code', {
+        inviteCode: inviteCode.trim().toUpperCase(),
+      });
+      applyAuth(res);
+      onToast(
+        res.user.role === 'User'
+          ? 'Welcome! Your companion profile is claimed & ready! 🌱'
+          : `Linked as partner caring for ${res.user.linkedPartnerName || 'her'}! 💛`
+      );
+      onDone();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invite code not found');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const finish = async () => {
     setBusy(true);
     try {
       const res = await api.post<AuthResponse>('/api/profile/onboarding', {
-        setupRole: overrideRole || setupRole,
-        partnerInviteCode: inviteCode,
+        setupRole,
         herName,
         herEmail: herEmail.trim() || null,
         age,
@@ -56,14 +76,12 @@ export function OnboardingPage({
         healthFactors,
       });
       applyAuth(res);
-      const roleUsed = overrideRole || setupRole;
-      if (roleUsed === 'partner_link') {
-        onToast('Linked to her BloomCare workspace! 💛');
-      } else if (roleUsed === 'partner_create') {
-        const emailHint = res.user.linkedPartnerEmail && !res.user.linkedPartnerEmail.startsWith('pending-')
-          ? `Tell her to sign in with Google using ${res.user.linkedPartnerEmail}!`
-          : `Share Invite Code ${res.user.partnerInviteCode} from your Profile!`;
-        onToast(`Her companion account is ready! ${emailHint}`);
+      if (setupRole === 'partner_create') {
+        const emailHint =
+          res.user.linkedPartnerEmail && !res.user.linkedPartnerEmail.startsWith('pending-')
+            ? `Tell her to sign in with ${res.user.linkedPartnerEmail}!`
+            : `Share Invite Code ${res.user.partnerInviteCode} with her (she enters it on her first screen)!`;
+        onToast(`Her account is ready! ${emailHint}`);
       } else {
         onToast('Your personalized BloomCare space is ready! 🌱');
       }
@@ -84,14 +102,46 @@ export function OnboardingPage({
             Welcome, {user?.displayName || 'friend'}!
           </h1>
           <p className="text-xs font-semibold text-muted">
-            Step {step} of {setupRole === 'partner_link' ? 1 : 3} · Personalize your gentle companion
+            Step {step} of 3 · Personalize your gentle companion
           </p>
         </div>
 
         <div className="duo-card p-5 space-y-4">
           {step === 1 && (
             <>
-              <div className="font-display font-bold text-ink text-lg">Who is setting up this account?</div>
+              {/* SINGLE UNIVERSAL INVITE CODE BOX */}
+              <div className="bg-sage-50 border-2 border-sage-200 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center gap-2 font-display font-bold text-sage-700 text-base">
+                  <KeyRound className="w-5 h-5" />
+                  Have an Invite Code?
+                </div>
+                <p className="text-xs font-semibold text-muted">
+                  Works for <strong>both</strong>! Enter a code from your partner or companion — BloomCare automatically opens the right app (Companion App or Care Console).
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. A7K2MP"
+                    maxLength={8}
+                    className="flex-1 rounded-2xl border-2 border-[#E4DACB] bg-white px-3 py-2 text-center font-display text-lg tracking-widest uppercase"
+                  />
+                  <button
+                    disabled={busy || !inviteCode.trim()}
+                    onClick={joinWithCode}
+                    className="btn-duo-sage px-4 py-2 text-sm shrink-0"
+                  >
+                    {busy ? 'Joining...' : 'Join'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="h-px flex-1 bg-[#EDE4D8]" />
+                <span className="text-[10px] font-extrabold uppercase text-muted">or start fresh</span>
+                <div className="h-px flex-1 bg-[#EDE4D8]" />
+              </div>
+
               <div className="space-y-2.5">
                 <button
                   type="button"
@@ -102,22 +152,8 @@ export function OnboardingPage({
                 >
                   <Sparkles className="w-5 h-5 text-sage-600 shrink-0" />
                   <div>
-                    <div className="font-display font-bold text-ink text-sm">For myself (PCOS Companion)</div>
-                    <div className="text-xs font-semibold text-muted">Get your own daily routine, streaks & invite code</div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSetupRole('partner_link')}
-                  className={`w-full p-4 rounded-2xl border-2 text-left flex items-center gap-3 transition-all ${
-                    setupRole === 'partner_link' ? 'bg-terracotta-50 border-terracotta-500' : 'bg-cream border-[#E4DACB]'
-                  }`}
-                >
-                  <HeartHandshake className="w-5 h-5 text-terracotta-600 shrink-0" />
-                  <div>
-                    <div className="font-display font-bold text-ink text-sm">I’m her partner — link with Invite Code</div>
-                    <div className="text-xs font-semibold text-muted">Connect to her existing BloomCare profile</div>
+                    <div className="font-display font-bold text-ink text-sm">For myself (Companion App)</div>
+                    <div className="text-xs font-semibold text-muted">Set up your routine, streaks & shareable invite code</div>
                   </div>
                 </button>
 
@@ -125,39 +161,20 @@ export function OnboardingPage({
                   type="button"
                   onClick={() => setSetupRole('partner_create')}
                   className={`w-full p-4 rounded-2xl border-2 text-left flex items-center gap-3 transition-all ${
-                    setupRole === 'partner_create' ? 'bg-amberwarm-50 border-amberwarm-500' : 'bg-cream border-[#E4DACB]'
+                    setupRole === 'partner_create' ? 'bg-terracotta-50 border-terracotta-500' : 'bg-cream border-[#E4DACB]'
                   }`}
                 >
-                  <HeartHandshake className="w-5 h-5 text-amberwarm-600 shrink-0" />
+                  <HeartHandshake className="w-5 h-5 text-terracotta-600 shrink-0" />
                   <div>
-                    <div className="font-display font-bold text-ink text-sm">I’m her partner — configure her details now</div>
-                    <div className="text-xs font-semibold text-muted">Set up goals, staples, reminders & meds for her</div>
+                    <div className="font-display font-bold text-ink text-sm">I’m her partner — set up her profile</div>
+                    <div className="text-xs font-semibold text-muted">Enter her details now & give her the Invite Code (or her Gmail)</div>
                   </div>
                 </button>
               </div>
 
-              {setupRole === 'partner_link' ? (
-                <div className="space-y-3 pt-1">
-                  <input
-                    value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                    placeholder="Enter 6-character code (e.g. A7K2MP)"
-                    maxLength={8}
-                    className="w-full rounded-2xl border-2 border-[#E4DACB] bg-cream px-4 py-2.5 text-center font-display text-lg tracking-widest uppercase"
-                  />
-                  <button
-                    disabled={busy || !inviteCode.trim()}
-                    onClick={() => finish('partner_link')}
-                    className="btn-duo-terra w-full py-3"
-                  >
-                    {busy ? 'Linking...' : 'Link Partner Account'}
-                  </button>
-                </div>
-              ) : (
-                <button onClick={() => setStep(2)} className="btn-duo-sage w-full py-3">
-                  Next <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
+              <button onClick={() => setStep(2)} className="btn-duo-sage w-full py-3">
+                Next <ArrowRight className="w-4 h-4" />
+              </button>
             </>
           )}
 
@@ -172,7 +189,7 @@ export function OnboardingPage({
                 {setupRole === 'partner_create' && (
                   <div className="col-span-2 bg-terracotta-50 border border-terracotta-100 rounded-2xl p-3 space-y-1.5">
                     <label className="font-extrabold text-terracotta-600 block">
-                      Her Gmail / Sign-In Email (so she gets her own login!)
+                      Her Gmail / Sign-In Email (optional)
                     </label>
                     <input
                       type="email"
@@ -182,7 +199,7 @@ export function OnboardingPage({
                       className="w-full rounded-xl border-2 border-[#E4DACB] bg-white px-3 py-2 font-semibold"
                     />
                     <p className="text-[11px] font-semibold text-muted">
-                      We’ll create a separate companion account for her email. When she taps <strong>Continue with Google</strong> using this Gmail, she lands right inside the profile you set up! (Or leave blank & share the Invite Code later.)
+                      Enter her Gmail so she logs straight in, <strong>or leave blank</strong> — we’ll give you a 6-character Invite Code she can enter on her very first screen!
                     </p>
                   </div>
                 )}
@@ -255,7 +272,7 @@ export function OnboardingPage({
               </div>
               <div className="flex gap-2">
                 <button onClick={() => setStep(2)} className="btn-duo-soft flex-1 py-2.5 text-sm">Back</button>
-                <button disabled={busy} onClick={() => finish()} className="btn-duo-sage flex-1 py-2.5 text-sm">
+                <button disabled={busy} onClick={finish} className="btn-duo-sage flex-1 py-2.5 text-sm">
                   {busy ? 'Saving...' : 'Finish Setup ✨'}
                 </button>
               </div>
