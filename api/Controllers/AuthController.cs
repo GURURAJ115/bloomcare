@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Google.Apis.Auth;
 using LeanPcos.Api.Data;
 using LeanPcos.Api.Dtos;
@@ -5,6 +6,7 @@ using LeanPcos.Api.Models;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace LeanPcos.Api.Controllers;
@@ -31,6 +33,7 @@ public class AuthController(
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<AuthResponse>> Login([FromBody] LoginRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -54,6 +57,7 @@ public class AuthController(
     /// NEVER creates a User row before verification (prevents stuck/unverified accounts blocking re-signup!).
     /// </summary>
     [HttpPost("register")]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<RegisterResponseDto>> Register([FromBody] RegisterRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -104,6 +108,7 @@ public class AuthController(
     /// Verifies the 6-digit OTP and ONLY THEN creates the real verified AppUser & starter profile.
     /// </summary>
     [HttpPost("verify-email")]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<AuthResponse>> VerifyEmail([FromBody] VerifyEmailRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -171,6 +176,7 @@ public class AuthController(
     }
 
     [HttpPost("resend-code")]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<RegisterResponseDto>> ResendCode([FromBody] ResendCodeRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -333,5 +339,5 @@ public class AuthController(
         return new AuthResponse(token, await BuildUserSummaryAsync(user));
     }
 
-    private static string GenerateSixDigitCode() => Random.Shared.Next(100000, 999999).ToString();
+    private static string GenerateSixDigitCode() => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 }

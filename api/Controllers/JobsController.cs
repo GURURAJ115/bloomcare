@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using LeanPcos.Api.Data;
 using LeanPcos.Api.Dtos;
 using LeanPcos.Api.Hubs;
@@ -20,13 +22,20 @@ public class JobsController(
     ReminderService reminders,
     GeminiAnalysisService geminiAnalysis,
     IHubContext<ChatHub> hub,
+    IWebHostEnvironment env,
     IConfiguration config) : ControllerBase
 {
     private bool IsAuthorized()
     {
-        var expected = config["Jobs:Secret"] ?? "bloomcare-local-job-secret";
+        var expected = config["Jobs:Secret"];
+        if (string.IsNullOrWhiteSpace(expected)) return false;
+        if (!env.IsDevelopment() && expected == "bloomcare-local-job-secret") return false;
         var actual = Request.Headers["X-Job-Secret"].FirstOrDefault();
-        return !string.IsNullOrWhiteSpace(actual) && actual == expected;
+        if (string.IsNullOrWhiteSpace(actual)) return false;
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(expected),
+            Encoding.UTF8.GetBytes(actual)
+        );
     }
 
     private static DateTime GetIstNow() => DateTime.UtcNow.AddHours(5).AddMinutes(30);

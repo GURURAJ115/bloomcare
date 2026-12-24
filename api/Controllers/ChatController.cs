@@ -122,7 +122,17 @@ public class ChatController(
     public async Task<ActionResult<CallLogDto>> LogCall([FromBody] CreateCallLogRequest req)
     {
         var (userId, ownerId, _) = AuthService.GetClaims(User);
-        var callerId = req.CallerUserId ?? userId;
+        // Security: never trust arbitrary CallerUserId — only allow members of THIS couple's workspace!
+        var partnerAdminId = await db.Users
+            .Where(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == ownerId)
+            .Select(u => (int?)u.Id)
+            .FirstOrDefaultAsync();
+        var allowedCallerIds = new HashSet<int> { userId, ownerId };
+        if (partnerAdminId.HasValue) allowedCallerIds.Add(partnerAdminId.Value);
+
+        var callerId = (req.CallerUserId.HasValue && allowedCallerIds.Contains(req.CallerUserId.Value))
+            ? req.CallerUserId.Value
+            : userId;
         var callType = req.CallType == "video" ? "video" : "voice";
         var status = req.Status is "completed" or "missed" or "declined" or "cancelled" ? req.Status : "completed";
         var duration = Math.Max(0, req.DurationSeconds);

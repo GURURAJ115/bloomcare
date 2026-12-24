@@ -363,7 +363,10 @@ public class CareAdminController(
             cfg.KeyPreview = KeyProtectionService.MaskKey(req.ApiKey);
         }
 
-        cfg.ModelName = string.IsNullOrWhiteSpace(req.ModelName) ? "gemini-3.5-flash-lite" : req.ModelName.Trim();
+        var requestedModel = string.IsNullOrWhiteSpace(req.ModelName) ? "gemini-3.5-flash-lite" : req.ModelName.Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(requestedModel, @"^[a-zA-Z0-9._-]{3,80}$"))
+            return BadRequest(new { message = "Invalid Gemini model name format." });
+        cfg.ModelName = requestedModel;
         cfg.DailyCallLimit = Math.Clamp(req.DailyCallLimit, 5, 200);
         cfg.IsEnabled = req.IsEnabled && !string.IsNullOrEmpty(cfg.EncryptedApiKey);
         cfg.UpdatedAtUtc = DateTime.UtcNow;

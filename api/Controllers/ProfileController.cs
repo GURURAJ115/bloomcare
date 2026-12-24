@@ -4,6 +4,7 @@ using LeanPcos.Api.Models;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace LeanPcos.Api.Controllers;
@@ -49,6 +50,10 @@ public class ProfileController(
         var owner = await db.Users.FindAsync(ownerId);
         if (owner == null) return NotFound();
 
+        // Security: only allow setting email on an UNCLAIMED placeholder account (never hijack a verified user's email!)
+        if (!owner.Email.StartsWith("pending-", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { message = "Her companion account already has a verified email and cannot be changed from Care Console." });
+
         owner.Email = email;
         owner.EmailVerified = true;
         await db.SaveChangesAsync();
@@ -77,6 +82,7 @@ public class ProfileController(
     ///  - If code belongs to a real User -> caller links as CareAdmin (boyfriend/partner console)!
     /// </summary>
     [HttpPost("join-code")]
+    [EnableRateLimiting("invite")]
     public async Task<ActionResult<AuthResponse>> JoinByInviteCode([FromBody] JoinByInviteCodeRequest req)
     {
         var (userId, _, _) = AuthService.GetClaims(User);
@@ -158,7 +164,7 @@ public class ProfileController(
 
             me.Role = AppRoles.User;
             me.LinkedOwnerUserId = null;
-            me.PartnerInviteCode = target.PartnerInviteCode;
+            me.PartnerInviteCode = SchemaUpgradeService.GenerateInviteCode(); // Rotate after claim (single-use)
             db.Users.Remove(target);
             await db.SaveChangesAsync();
 
@@ -166,8 +172,13 @@ public class ProfileController(
         }
 
         // CASE B: Target is a real User (she set up her own account first) -> caller joins as CareAdmin!
+        var existingPartner = await db.Users.FirstOrDefaultAsync(u => u.Role == AppRoles.CareAdmin && u.LinkedOwnerUserId == target.Id);
+        if (existingPartner != null && existingPartner.Id != me.Id)
+            return Conflict(new { message = "A partner is already linked to this account. Ask the owner to reset the invite code if needed." });
+
         me.Role = AppRoles.CareAdmin;
         me.LinkedOwnerUserId = target.Id;
+        target.PartnerInviteCode = SchemaUpgradeService.GenerateInviteCode(); // Rotate code so old code can't be reused
         await db.SaveChangesAsync();
 
         return Ok(await BuildAuthResponseAsync(me, target.Id));
@@ -194,34 +205,26 @@ public class ProfileController(
 
             if (needsSeparateOwner)
             {
-                AppUser? existingHer = null;
+                var tempCode = SchemaUpgradeService.GenerateInviteCode();
                 if (!string.IsNullOrWhiteSpace(normalizedHerEmail))
                 {
-                    existingHer = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedHerEmail);
-                    if (existingHer != null && existingHer.Id == user.Id)
-                        return BadRequest(new { message = "Her email must be different from your own partner email!" });
+                    var existingHer = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedHerEmail);
+                    if (existingHer != null)
+                        return Conflict(new { message = "An account with this email already exists! Ask her to share her 6-character Invite Code instead." });
                 }
 
-                if (existingHer != null)
-                {
-                    targetOwnerId = existingHer.Id;
-                }
-                else
-                {
-                    var tempCode = SchemaUpgradeService.GenerateInviteCode();
-                    var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
-                        ? normalizedHerEmail
-                        : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
+                var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
+                    ? normalizedHerEmail
+                    : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
 
-                    var herUser = await provisioning.ProvisionNewUserAsync(
-                        string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
-                        herEmailToUse,
-                        "google",
-                        onboardingCompleted: true,
-                        emailVerified: true
-                    );
-                    targetOwnerId = herUser.Id;
-                }
+                var herUser = await provisioning.ProvisionNewUserAsync(
+                    string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
+                    herEmailToUse,
+                    "google",
+                    onboardingCompleted: true,
+                    emailVerified: true
+                );
+                targetOwnerId = herUser.Id;
                 user.LinkedOwnerUserId = targetOwnerId;
             }
             else
@@ -232,7 +235,9 @@ public class ProfileController(
                 {
                     if (!string.IsNullOrWhiteSpace(req.HerName))
                         existingOwner.DisplayName = req.HerName.Trim();
-                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail) && normalizedHerEmail != existingOwner.Email)
+                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail)
+                        && normalizedHerEmail != existingOwner.Email
+                        && existingOwner.Email.StartsWith("pending-", StringComparison.OrdinalIgnoreCase))
                     {
                         var taken = await db.Users.AnyAsync(u => u.Email.ToLower() == normalizedHerEmail && u.Id != existingOwner.Id);
                         if (!taken) existingOwner.Email = normalizedHerEmail;
