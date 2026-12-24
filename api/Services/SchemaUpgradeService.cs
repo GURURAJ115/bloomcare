@@ -153,8 +153,7 @@ public static class SchemaUpgradeService
     public static string GenerateInviteCode()
     {
         const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        var rnd = Random.Shared;
-        return new string(Enumerable.Range(0, 6).Select(_ => chars[rnd.Next(chars.Length)]).ToArray());
+        return System.Security.Cryptography.RandomNumberGenerator.GetString(chars, 6);
     }
 
     private static async Task EnsureSqliteColumnAsync(AppDbContext db, string table, string column, string def)

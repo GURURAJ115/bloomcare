@@ -10,7 +10,9 @@ public class AuthService(IConfiguration config)
 {
     public string CreateToken(AppUser user)
     {
-        var key = config["Jwt:Key"] ?? "LeanPcosSuperSecretLocalDevKey_ChangeInProd_2026!#";
+        var key = config["Jwt:Key"];
+        if (string.IsNullOrWhiteSpace(key) || key.Length < 32)
+            throw new InvalidOperationException("Jwt:Key is missing or too short.");
         var issuer = config["Jwt:Issuer"] ?? "LeanPcos.Api";
         var audience = config["Jwt:Audience"] ?? "LeanPcos.Web";
         var ownerUserId = user.Role == AppRoles.CareAdmin ? (user.LinkedOwnerUserId ?? user.Id) : user.Id;

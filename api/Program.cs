@@ -5,6 +5,7 @@ using LeanPcos.Api.Hubs;
 using LeanPcos.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
@@ -58,8 +59,21 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(keysDir))
     .SetApplicationName("BloomCare.LeanPcos");
 
-// JWT Auth
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "LeanPcosSuperSecretLocalDevKey_ChangeInProd_2026!#";
+// JWT Auth — strictly enforce a strong non-default secret outside Development
+var jwtKey = builder.Configuration["Jwt:Key"];
+const string legacyDevJwtLiteral = "LeanPcosSuperSecretLocalDevKey_ChangeInProd_2026!#";
+if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32 || jwtKey == legacyDevJwtLiteral)
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        jwtKey = legacyDevJwtLiteral;
+        builder.Configuration["Jwt:Key"] = jwtKey;
+    }
+    else
+    {
+        throw new InvalidOperationException("Jwt:Key (env var Jwt__Key) must be set to a strong random secret (>= 32 chars) outside Development.");
+    }
+}
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "LeanPcos.Api";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "LeanPcos.Web";
 
@@ -91,6 +105,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             }
         };
     });
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 
 builder.Services.AddAuthorization();
 builder.Services.AddSignalR();
@@ -188,6 +209,7 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseForwardedHeaders();
 app.UseCors("AppCors");
 app.Use(async (ctx, next) =>
 {

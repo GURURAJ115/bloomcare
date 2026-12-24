@@ -152,6 +152,7 @@ public class ChatController(
 
         // Also drop a neat call summary line right inside the couple's chat thread
         var caller = await db.Users.FindAsync(callerId);
+        var sender = callerId == userId ? caller : await db.Users.FindAsync(userId);
         var durText = duration >= 60 ? $"{duration / 60}m {duration % 60}s" : $"{duration}s";
         var icon = callType == "video" ? "📹" : "📞";
         var chatBody = status switch
@@ -162,10 +163,11 @@ public class ChatController(
             _ => $"{icon} Cancelled {(callType == "video" ? "video" : "voice")} call"
         };
 
+        // Security: SenderUserId on the generated chat message is ALWAYS the authenticated user (prevents impersonation)
         var msg = new ChatMessage
         {
             OwnerUserId = ownerId,
-            SenderUserId = callerId,
+            SenderUserId = userId,
             Body = chatBody,
             IsRead = status == "completed",
             SentAtUtc = DateTime.UtcNow
@@ -174,7 +176,7 @@ public class ChatController(
         await db.SaveChangesAsync();
 
         var msgDto = new ChatMessageDto(
-            msg.Id, msg.SenderUserId, caller?.DisplayName ?? "Partner", caller?.AvatarUrl,
+            msg.Id, msg.SenderUserId, sender?.DisplayName ?? "Partner", sender?.AvatarUrl,
             msg.Body, msg.IsRead, msg.SentAtUtc
         );
         await hub.Clients.Group(ChatHub.GroupName(ownerId)).SendAsync("ReceiveMessage", msgDto);

@@ -50,14 +50,9 @@ public class ProfileController(
         var owner = await db.Users.FindAsync(ownerId);
         if (owner == null) return NotFound();
 
-        // Security: only allow setting email on an UNCLAIMED placeholder account (never hijack a verified user's email!)
-        if (!owner.Email.StartsWith("pending-", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { message = "Her companion account already has a verified email and cannot be changed from Care Console." });
-
-        owner.Email = email;
-        owner.EmailVerified = true;
-        await db.SaveChangesAsync();
-        return Ok(new { email = owner.Email, message = $"Updated! Tell her to sign in with Google using {owner.Email}." });
+        // Security: never allow squatting on a real email address or marking it pre-verified.
+        // Partners share the 6-char Invite Code so the user claims the setup with her own verified sign-in!
+        return BadRequest(new { message = "For account security, share your 6-character Invite Code instead of pre-assigning her email. When she signs in and enters the code, this profile links to her verified account automatically." });
     }
 
     [HttpPost("avatar")]
@@ -213,16 +208,16 @@ public class ProfileController(
                         return Conflict(new { message = "An account with this email already exists! Ask her to share her 6-character Invite Code instead." });
                 }
 
-                var herEmailToUse = !string.IsNullOrWhiteSpace(normalizedHerEmail)
-                    ? normalizedHerEmail
-                    : $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
+                // Always create an isolated pending placeholder so no real email can be pre-claimed/squatted.
+                // She claims this entire setup cleanly using the 6-char Invite Code after verifying her own account!
+                var herEmailToUse = $"pending-{tempCode.ToLowerInvariant()}@bloomcare.local";
 
                 var herUser = await provisioning.ProvisionNewUserAsync(
                     string.IsNullOrWhiteSpace(req.HerName) ? "Bloom" : req.HerName.Trim(),
                     herEmailToUse,
-                    "google",
+                    "pending_invite",
                     onboardingCompleted: true,
-                    emailVerified: true
+                    emailVerified: false
                 );
                 targetOwnerId = herUser.Id;
                 user.LinkedOwnerUserId = targetOwnerId;
@@ -231,17 +226,9 @@ public class ProfileController(
             {
                 targetOwnerId = user.LinkedOwnerUserId!.Value;
                 var existingOwner = await db.Users.FindAsync(targetOwnerId);
-                if (existingOwner != null)
+                if (existingOwner != null && !string.IsNullOrWhiteSpace(req.HerName))
                 {
-                    if (!string.IsNullOrWhiteSpace(req.HerName))
-                        existingOwner.DisplayName = req.HerName.Trim();
-                    if (!string.IsNullOrWhiteSpace(normalizedHerEmail)
-                        && normalizedHerEmail != existingOwner.Email
-                        && existingOwner.Email.StartsWith("pending-", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var taken = await db.Users.AnyAsync(u => u.Email.ToLower() == normalizedHerEmail && u.Id != existingOwner.Id);
-                        if (!taken) existingOwner.Email = normalizedHerEmail;
-                    }
+                    existingOwner.DisplayName = req.HerName.Trim();
                 }
             }
         }

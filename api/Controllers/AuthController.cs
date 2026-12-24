@@ -266,6 +266,10 @@ public class AuthController(
         }
         else
         {
+            // Defense-in-depth: never silently bind a Google identity onto an unverified partner-pre-created placeholder
+            if ((user.AuthProvider == "pending_invite" || !user.EmailVerified) && string.IsNullOrWhiteSpace(user.GoogleSubjectId))
+                return Conflict(new { message = "This email was pre-entered as an unverified invite placeholder. Please contact support or ask your partner for a 6-character Invite Code instead." });
+
             user.EmailVerified = true;
             if (string.IsNullOrWhiteSpace(user.GoogleSubjectId))
             {
